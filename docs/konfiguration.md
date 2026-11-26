@@ -76,6 +76,7 @@ ob überhaupt ein fertiges Modell reicht.
 | Variable | Vorgabe | Was sie tut |
 |---|---|---|
 | `OLLAMA_KEEP_ALIVE` | `1m` | wie lange das Modell nach einer Anfrage auf der Karte bleibt |
+| `OLLAMA_WIRTSPORT` | `11434` | Port auf `127.0.0.1` des Wirts, über den andere Programme Ollama erreichen |
 
 Kurz, weil das Modell gut 5 GB auf der Karte belegt, auf der trainiert wird;
 die nächste Textquelle wartet dafür einige Sekunden aufs Laden.

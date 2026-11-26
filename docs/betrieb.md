@@ -42,7 +42,8 @@ er nicht erreichbar; aus dem Netz holt er nur Grundmodelle, Ollama bittet er
 um die Karte, und Aufträge kommen über das Datenverzeichnis.
 
 **Ollama** (`ollama`) liefert die Textquelle, im internen Netz, auf derselben
-Karte.
+Karte. Auf dem Wirt ist es unter `http://127.0.0.1:11434` auch für andere
+Programme da (`OLLAMA_WIRTSPORT`), aus dem Netz nicht.
 
 **Neubauen ist billig**, solange die Schichten stimmen: Backend ~1 s, ein
 Frontend ~6 s, `packages/ui` ~7 s, `packages/wortlaut` ~3 s. Nur eine

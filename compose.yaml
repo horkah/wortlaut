@@ -219,8 +219,12 @@ services:
   # Lokale Textquelle statt eines bezahlten Anbieters: Ollama auf der Karte des
   # Wirts. Nichts verlässt die Maschine, und es kostet keinen Token. „hören"
   # spricht es über die OpenAI-kompatible Schnittstelle an (WORTLAUT_LLM_*
-  # in der .env). Aus dem Netz ist es nicht erreichbar - kein „ports", nur das
-  # interne Netz.
+  # in der .env).
+  #
+  # Andere Programme auf dem Wirt nutzen dasselbe Modell über
+  # http://127.0.0.1:11434 - ein Modell auf der Platte und eines auf der Karte
+  # statt je einer Kopie pro Programm. Der Port hängt nur an der
+  # Loopback-Adresse des Wirts; aus dem Netz ist Ollama nicht erreichbar.
   #
   # Es ist dieselbe Karte, auf der die Erkennung und das Training rechnen.
   # Ollama legt das Modell vollständig darauf (`ollama ps` sagt „100% GPU"),
@@ -232,6 +236,8 @@ services:
     logging: *logs
     networks:
       - intern
+    ports:
+      - "127.0.0.1:${OLLAMA_WIRTSPORT:-11434}:11434"
     environment:
       # Wie lange das Sprachmodell nach einer Anfrage auf der Karte liegt.
       # Solange belegt es sie - bei `gemma2:9b` 5,4 GB von 10,75 nutzbaren,
