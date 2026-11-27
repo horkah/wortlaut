@@ -17,6 +17,7 @@
     quelleUmstellen,
     quellen,
     textErkennen,
+    type Erzeugung,
     type Quelle,
   } from '../lib/api';
   import { gehZu } from '../lib/zustand.svelte';
@@ -31,6 +32,25 @@
   let thema = $state('');
   let altersspanne = $state('Erwachsene');
   let umfang = $state(300);
+
+  /**
+   * Wie weit das Sprachmodell ist, solange es an einem Text sitzt; `null`
+   * sonst. `umfang` ist der des Auftrags - das Feld darf sich derweil ändern.
+   */
+  let erzeugung = $state<{ stand: Erzeugung; umfang: number; seit: number } | null>(null);
+  let jetzt = $state(Date.now());
+  const erzeugt = $derived(erzeugung !== null);
+  const laedt = $derived(erzeugung?.stand.stufe === 'laden');
+  const woerter = $derived(erzeugung?.stand.stufe === 'schreiben' ? erzeugung.stand.woerter : 0);
+  const anteil = $derived(erzeugung ? Math.min(1, woerter / erzeugung.umfang) : 0);
+  const sekunden = $derived(erzeugung ? Math.max(0, Math.floor((jetzt - erzeugung.seit) / 1000)) : 0);
+
+  // Die Uhr läuft nur, solange erzeugt wird.
+  $effect(() => {
+    if (!erzeugt) return;
+    const uhr = setInterval(() => (jetzt = Date.now()), 1000);
+    return () => clearInterval(uhr);
+  });
 
   /**
    * Der Prüfschritt: Was gelesen oder erkannt wurde, steht hier, bis jemand
@@ -109,7 +129,18 @@
 
   const ausLLM = (ereignis: SubmitEvent) => {
     ereignis.preventDefault();
-    fuehreAus(() => quelleAusLLM({ thema, altersspanne, umfang }));
+    const auftrag = { thema, altersspanne, umfang };
+    jetzt = Date.now();
+    erzeugung = { stand: { stufe: 'laden' }, umfang, seit: jetzt };
+    fuehreAus(async () => {
+      try {
+        await quelleAusLLM(auftrag, (stand) => {
+          if (erzeugung) erzeugung.stand = stand;
+        });
+      } finally {
+        erzeugung = null;
+      }
+    });
   };
 
   /**
@@ -318,7 +349,34 @@
     </span>
     <input type="number" bind:value={umfang} min="50" max="3000" step="50" />
   </label>
-  <button class="knopf haupt" type="submit" disabled={laeuft}>Text erzeugen</button>
+  <button class="knopf haupt" type="submit" disabled={laeuft}>
+    {erzeugung ? 'Wird erzeugt …' : 'Text erzeugen'}
+  </button>
+  {#if erzeugung}
+    <!-- Beim Laden weiß niemand, wie lange es dauert: Ein Lichtstreif wandert,
+         die Uhr daneben zählt. Danach füllt sich der Balken mit den Wörtern. -->
+    <div class="erzeugung">
+      <div
+        class="balken"
+        class:unbestimmt={laedt}
+        role="progressbar"
+        aria-label="Text erzeugen"
+        aria-valuemin="0"
+        aria-valuemax={erzeugung.umfang}
+        aria-valuenow={laedt ? undefined : woerter}
+      >
+        <div style:width={laedt ? undefined : `${anteil * 100}%`}></div>
+      </div>
+      <p class="stand">
+        {#if laedt}
+          Sprachmodell wird geladen … <span class="gedaempft">· {sekunden} s</span>
+        {:else}
+          {woerter} / {erzeugung.umfang} Wörter
+          <span class="gedaempft">· {Math.round(anteil * 100)} %</span>
+        {/if}
+      </p>
+    </div>
+  {/if}
 </form>
 
 <h2 use:erklaert={erklaerungEigenerText}>Eigener Text</h2>
@@ -474,6 +532,38 @@
 {/if}
 
 <style>
+  .erzeugung {
+    margin-top: 0.9rem;
+  }
+  .erzeugung .balken > div {
+    transition: width 0.4s ease;
+  }
+  /* Ohne Ziel kein Füllstand: ein Streif, der hin und her wandert. */
+  .erzeugung .balken.unbestimmt > div {
+    width: 35%;
+    border-radius: inherit;
+    animation: wandert 1.6s ease-in-out infinite alternate;
+  }
+  @keyframes wandert {
+    from {
+      transform: translateX(-10%);
+    }
+    to {
+      transform: translateX(195%);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .erzeugung .balken.unbestimmt > div {
+      animation: none;
+      width: 100%;
+      opacity: 0.35;
+    }
+  }
+  .stand {
+    margin: 0.35rem 0 0;
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
+  }
   /* Ein Knopf in Knopfgröße, nur eben quadratisch: Er wird mit demselben
      Daumen getroffen wie der daneben, nicht mit einer Zeigefingerspitze. Das
      Dateifeld darin bleibt unsichtbar, aber anklickbar - ein `display: none`

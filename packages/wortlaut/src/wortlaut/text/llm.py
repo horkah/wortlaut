@@ -1,12 +1,14 @@
 """Textquelle „LLM": Thema und Altersspanne → Vorlesetext.
 
-Je Anbieter eine Funktion in `_ANBIETER`; der Rest sieht nur `erzeuge_text()`.
+Je Anbieter eine Funktion in `_ANBIETER`, die den Text in Stücken liefert; der
+Rest sieht nur `stroeme_text()` oder `erzeuge_text()`.
 Den Server verlassen nur Thema und Altersspanne, nie Stimm- oder
 Personendaten; ohne `WORTLAUT_LLM_PROVIDER` ist die Quelle aus.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 
 from .. import sprachen
@@ -34,6 +36,31 @@ class Auftrag:
     sprache: str = sprachen.VORGABE
 
 
+def stroeme_text(
+    auftrag: Auftrag,
+    *,
+    anbieter: str,
+    api_schluessel: str,
+    modell: str,
+    basis_url: str = "",
+) -> Iterator[str]:
+    """Der Vorlesetext in Stücken, so wie das Modell ihn schreibt.
+
+    Wirft `ValueError` bei fehlendem oder unbekanntem Anbieter sofort beim
+    Aufruf, nicht erst beim ersten Stück - so lässt sich das vorab als Fehler
+    beantworten. Fehler unterwegs kommen beim Durchlaufen, ebenfalls als
+    `ValueError`. Ob ein Schlüssel nötig ist, entscheidet der Anbieter selbst:
+    „anthropic" verlangt einen, „openai" (Ollama & Verwandte) kommt lokal ohne aus.
+    """
+    if not anbieter:
+        raise ValueError("Keine Textquelle konfiguriert (WORTLAUT_LLM_PROVIDER ist leer).")
+    if anbieter not in _ANBIETER:
+        raise ValueError(f"Unbekannter LLM-Anbieter: {anbieter!r}")
+    return _ANBIETER[anbieter](
+        auftrag, api_schluessel=api_schluessel, modell=modell, basis_url=basis_url
+    )
+
+
 def erzeuge_text(
     auftrag: Auftrag,
     *,
@@ -42,17 +69,15 @@ def erzeuge_text(
     modell: str,
     basis_url: str = "",
 ) -> str:
-    """Erzeugt einen Vorlesetext. Wirft `ValueError` bei unbekanntem Anbieter.
-
-    Ob ein Schlüssel nötig ist, entscheidet der Anbieter selbst: „anthropic"
-    verlangt einen, „openai" (Ollama & Verwandte) kommt lokal ohne aus.
-    """
-    if not anbieter:
-        raise ValueError("Keine Textquelle konfiguriert (WORTLAUT_LLM_PROVIDER ist leer).")
-    if anbieter not in _ANBIETER:
-        raise ValueError(f"Unbekannter LLM-Anbieter: {anbieter!r}")
-    return _ANBIETER[anbieter](
-        auftrag, api_schluessel=api_schluessel, modell=modell, basis_url=basis_url
+    """Der ganze Vorlesetext auf einmal - `stroeme_text()` zusammengesetzt."""
+    return "".join(
+        stroeme_text(
+            auftrag,
+            anbieter=anbieter,
+            api_schluessel=api_schluessel,
+            modell=modell,
+            basis_url=basis_url,
+        )
     ).strip()
 
 
@@ -64,18 +89,31 @@ def _nutzeranweisung(auftrag: Auftrag) -> str:
     )
 
 
-def _openai(auftrag: Auftrag, *, api_schluessel: str, modell: str, basis_url: str) -> str:
+def _openai(
+    auftrag: Auftrag, *, api_schluessel: str, modell: str, basis_url: str
+) -> Iterator[str]:
     """Jeder Anbieter mit OpenAI-kompatibler Schnittstelle - dieselbe Funktion
     für Ollama (lokal), Groq, Gemini oder Mistral; sie unterscheiden sich nur
     in `basis_url` und (außer Ollama) im Schlüssel.
     """
-    import httpx
-
+    # Geprüft wird hier, der Strom läuft daneben: Ein Generator meldete den
+    # Mangel erst beim ersten Stück.
     if not basis_url:
         raise ValueError("WORTLAUT_LLM_BASE_URL fehlt (z. B. http://ollama:11434/v1).")
+    return _openai_stuecke(auftrag, api_schluessel=api_schluessel, modell=modell, basis_url=basis_url)
+
+
+def _openai_stuecke(
+    auftrag: Auftrag, *, api_schluessel: str, modell: str, basis_url: str
+) -> Iterator[str]:
+    import json
+
+    import httpx
+
     kopf = {"Authorization": f"Bearer {api_schluessel}"} if api_schluessel else {}
     try:
-        antwort = httpx.post(
+        with httpx.stream(
+            "POST",
             f"{basis_url.rstrip('/')}/chat/completions",
             headers=kopf,
             json={
@@ -86,31 +124,50 @@ def _openai(auftrag: Auftrag, *, api_schluessel: str, modell: str, basis_url: st
                 ],
                 # Ollama deckelt sonst früh; großzügig am Umfang bemessen.
                 "max_tokens": max(512, auftrag.umfang * 4),
+                "stream": True,
             },
-            # Beim ersten Aufruf lädt ein lokales Modell erst in den Speicher.
+            # Beim ersten Aufruf lädt ein lokales Modell erst in den Speicher;
+            # so lange kommt kein Stück.
             timeout=300,
-        )
+        ) as antwort:
+            if antwort.status_code != 200:
+                antwort.read()
+                raise ValueError(
+                    f"Textquelle antwortete mit {antwort.status_code}: {antwort.text[:200]}"
+                )
+            # Server-Sent Events: je Zeile `data: {…}`, am Ende `data: [DONE]`.
+            for zeile in antwort.iter_lines():
+                if not zeile.startswith("data:"):
+                    continue
+                inhalt = zeile[len("data:") :].strip()
+                if inhalt == "[DONE]":
+                    break
+                try:
+                    stueck = json.loads(inhalt)["choices"][0]["delta"].get("content")
+                except (ValueError, KeyError, IndexError, TypeError, AttributeError) as fehler:
+                    raise ValueError(
+                        f"Unerwartete Antwort der Textquelle: {inhalt[:200]}"
+                    ) from fehler
+                if stueck:
+                    yield stueck
     except httpx.HTTPError as fehler:
         raise ValueError(f"Textquelle nicht erreichbar: {fehler}") from fehler
-    if antwort.status_code != 200:
-        raise ValueError(
-            f"Textquelle antwortete mit {antwort.status_code}: {antwort.text[:200]}"
-        )
-    daten = antwort.json()
-    try:
-        return daten["choices"][0]["message"]["content"]
-    except (KeyError, IndexError, TypeError) as fehler:
-        raise ValueError(f"Unerwartete Antwort der Textquelle: {str(daten)[:200]}") from fehler
 
 
-def _anthropic(auftrag: Auftrag, *, api_schluessel: str, modell: str, basis_url: str = "") -> str:
+def _anthropic(
+    auftrag: Auftrag, *, api_schluessel: str, modell: str, basis_url: str = ""
+) -> Iterator[str]:
     # `basis_url` ungenutzt - alle Adapter teilen eine Signatur.
     if not api_schluessel:
         raise ValueError("WORTLAUT_LLM_API_KEY fehlt.")
+    return _anthropic_stuecke(auftrag, api_schluessel=api_schluessel, modell=modell)
+
+
+def _anthropic_stuecke(auftrag: Auftrag, *, api_schluessel: str, modell: str) -> Iterator[str]:
     import anthropic
 
     klient = anthropic.Anthropic(api_key=api_schluessel)
-    antwort = klient.messages.create(
+    with klient.messages.stream(
         model=modell,
         # Großzügig bemessen: bei aktuellen Modellen zählt auch das Nachdenken
         # gegen dieses Budget, und ein abgeschnittener Text wäre unbrauchbar.
@@ -120,10 +177,18 @@ def _anthropic(auftrag: Auftrag, *, api_schluessel: str, modell: str, basis_url:
         # und die Antwort soll schnell da sein.
         output_config={"effort": "low"},
         messages=[{"role": "user", "content": _nutzeranweisung(auftrag)}],
-    )
-    if antwort.stop_reason == "refusal":
-        raise ValueError("Das Sprachmodell hat die Anfrage abgelehnt. Bitte Thema ändern.")
-    return "\n\n".join(block.text for block in antwort.content if block.type == "text")
+    ) as strom:
+        # Absätze zwischen Textblöcken wie beim Zusammensetzen ohne Strom.
+        erster_block = True
+        for ereignis in strom:
+            if ereignis.type == "content_block_start" and ereignis.content_block.type == "text":
+                if not erster_block:
+                    yield "\n\n"
+                erster_block = False
+            elif ereignis.type == "content_block_delta" and ereignis.delta.type == "text_delta":
+                yield ereignis.delta.text
+        if strom.get_final_message().stop_reason == "refusal":
+            raise ValueError("Das Sprachmodell hat die Anfrage abgelehnt. Bitte Thema ändern.")
 
 
 _ANBIETER = {"anthropic": _anthropic, "openai": _openai}

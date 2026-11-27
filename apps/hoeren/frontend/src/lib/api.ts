@@ -11,7 +11,7 @@
  * eigenen - sie sieht über alle hinweg (siehe backend/api/admin.py).
  */
 
-import { alsJson, api } from '$ui/api';
+import { alsJson, api, ApiFehler } from '$ui/api';
 import { mitSchluessel } from '$ui/schluessel.svelte';
 // Wer der Server in diesem Browser sieht - die Form steht in `$ui/wer`, weil
 // alle drei Apps dieselbe Antwort lesen.
@@ -116,8 +116,40 @@ export const zugangZurueckziehen = (sprecher: string) =>
 
 export const quellen = () => anfrage<Quelle[]>('/sources');
 
-export const quelleAusLLM = (auftrag: { thema: string; altersspanne: string; umfang: number }) =>
-  anfrage<Quelle>('/sources/llm', alsJson(auftrag));
+/** Wie weit das Sprachmodell ist: noch beim Laden oder schon beim Schreiben. */
+export type Erzeugung = { stufe: 'laden' } | { stufe: 'schreiben'; woerter: number };
+
+/**
+ * Text erzeugen lassen und als Quelle anlegen; `melde` hört jeden
+ * Zwischenstand (`backend/api/sources.py`, `aus_llm`).
+ *
+ * Mit `fetch` und nicht mit `EventSource`: Der Auftrag geht als POST mit
+ * Zugang im Kopf hinaus, und das kann `EventSource` nicht.
+ */
+export async function quelleAusLLM(
+  auftrag: { thema: string; altersspanne: string; umfang: number },
+  melde: (stand: Erzeugung) => void,
+): Promise<Quelle> {
+  const antwort = await hole('/sources/llm', alsJson(auftrag));
+  const leser = antwort.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let puffer = '';
+  for (;;) {
+    const { value, done } = await leser.read();
+    if (done) break;
+    puffer += value;
+    let ende: number;
+    while ((ende = puffer.indexOf('\n\n')) >= 0) {
+      const block = puffer.slice(0, ende);
+      puffer = puffer.slice(ende + 2);
+      if (!block.startsWith('data:')) continue;
+      const daten = JSON.parse(block.slice('data:'.length));
+      if ('fehler' in daten) throw new ApiFehler(400, daten.fehler);
+      if ('quelle' in daten) return daten.quelle as Quelle;
+      melde(daten as Erzeugung);
+    }
+  }
+  throw new ApiFehler(502, 'Die Verbindung brach ab, bevor der Text fertig war.');
+}
 
 export function quelleAusDatei(datei: File) {
   const formular = new FormData();

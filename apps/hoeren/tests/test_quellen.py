@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 from wortlaut.text import ocr
@@ -157,13 +159,15 @@ class TestLLM:
         self, klient: TestClient, sprecher: str, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         # Der Anbieter selbst wird nicht angerufen: geprüft wird der Weg vom
-        # gelieferten Text zu den Vorlagen.
+        # gelieferten Text über die Zwischenstände zu den Vorlagen.
         from apps.hoeren.backend.api import sources
 
         monkeypatch.setattr(
             sources.llm,
-            "erzeuge_text",
-            lambda *_, **__: "Auf dem Markt gibt es Obst. Der Stand nebenan verkauft Blumen.",
+            "stroeme_text",
+            lambda *_, **__: iter(
+                ["Auf dem Markt ", "gibt es Obst. ", "Der Stand nebenan verkauft Blumen."]
+            ),
         )
 
         antwort = klient.post(
@@ -171,10 +175,47 @@ class TestLLM:
             json={"thema": "Wochenmarkt", "altersspanne": "8-12", "umfang": 120},
         )
 
-        assert antwort.status_code == 201
-        assert antwort.json()["art"] == "llm"
-        assert antwort.json()["titel"] == "Wochenmarkt"
-        assert antwort.json()["einheiten"] >= 1
+        assert antwort.status_code == 200
+        assert antwort.headers["content-type"].startswith("text/event-stream")
+        ereignisse = lies_ereignisse(antwort.text)
+        assert ereignisse[0] == {"stufe": "laden"}
+        # Gezählt wird mit, solange geschrieben wird - ein Stand je neuem Wort.
+        woerter = [e["woerter"] for e in ereignisse if e.get("stufe") == "schreiben"]
+        assert woerter == sorted(woerter)
+        assert woerter[-1] == 11
+        quelle = ereignisse[-1]["quelle"]
+        assert quelle["art"] == "llm"
+        assert quelle["titel"] == "Wochenmarkt"
+        assert quelle["einheiten"] >= 1
+
+    def test_fehler_unterwegs_kommt_im_strom(
+        self, klient: TestClient, sprecher: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Die Antwort hat schon begonnen; der Fehler muss trotzdem ankommen.
+        from apps.hoeren.backend.api import sources
+
+        def bricht_ab(*_: object, **__: object):
+            yield "Ein Anfang"
+            raise ValueError("Textquelle nicht erreichbar: weg")
+
+        monkeypatch.setattr(sources.llm, "stroeme_text", lambda *_, **__: bricht_ab())
+
+        antwort = klient.post(
+            f"/api/sources/llm?sprecher={sprecher}",
+            json={"thema": "Wochenmarkt", "altersspanne": "8-12", "umfang": 120},
+        )
+
+        assert lies_ereignisse(antwort.text)[-1] == {"fehler": "Textquelle nicht erreichbar: weg"}
+        assert klient.get(f"/api/sources?sprecher={sprecher}").json() == []
+
+
+def lies_ereignisse(rumpf: str) -> list[dict]:
+    """Die `data:`-Zeilen eines Server-Sent-Events-Stroms, ausgepackt."""
+    return [
+        json.loads(block.removeprefix("data:"))
+        for block in rumpf.split("\n\n")
+        if block.startswith("data:")
+    ]
 
 
 class TestTextAnsehen:

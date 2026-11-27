@@ -7,9 +7,10 @@ Warteschlange. Herkunft und Parameter stehen in `text_sources.parameter`.
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -78,13 +79,28 @@ def _als_antwort(quelle: Textquelle, einheiten: int) -> QuellenAntwort:
     )
 
 
-@router.post("/llm", response_model=QuellenAntwort, status_code=201)
+@router.post("/llm")
 def aus_llm(
     sprecher: SprecherId, sprache: Sprache, auftrag: LLMAuftrag, db: Datenbank
-) -> QuellenAntwort:
+) -> StreamingResponse:
+    """Text erzeugen lassen und als Quelle anlegen - mit Zwischenständen.
+
+    Ein lokales Modell lädt erst in die GPU und schreibt dann Wort für Wort;
+    das dauert, und ohne Zeichen von sich sähe es aus wie ein Absturz. Die
+    Antwort ist deshalb ein Strom von Server-Sent Events, je eines als
+    `data: {…}`:
+
+    * `{"stufe": "laden"}` - sofort; bis das erste Wort kommt.
+    * `{"stufe": "schreiben", "woerter": n}` - mit jedem neuen Wort.
+    * `{"quelle": {…}}` - zuletzt, die angelegte Quelle.
+    * `{"fehler": "…"}` - statt der Quelle, wenn es unterwegs scheitert.
+
+    Was schon vorher feststeht - keine Textquelle eingerichtet -, kommt als
+    400 und nicht im Strom.
+    """
     konfiguration = einstellungen()
     try:
-        text = llm.erzeuge_text(
+        stuecke = llm.stroeme_text(
             llm.Auftrag(auftrag.thema, auftrag.altersspanne, auftrag.umfang, sprache),
             anbieter=konfiguration.llm_provider,
             api_schluessel=konfiguration.llm_api_key,
@@ -94,19 +110,48 @@ def aus_llm(
     except ValueError as fehler:
         raise HTTPException(status_code=400, detail=str(fehler)) from fehler
 
-    return _lege_quelle_an(
-        db,
-        sprecher,
-        art="llm",
-        titel=auftrag.thema.strip(),
-        parameter={
-            **auftrag.model_dump(),
-            "anbieter": konfiguration.llm_provider,
-            "modell": konfiguration.llm_model,
-        },
-        text=text,
-        sprache=sprache,
+    def ereignisse() -> Iterator[str]:
+        yield _ereignis({"stufe": "laden"})
+        text = ""
+        woerter = 0
+        try:
+            for stueck in stuecke:
+                text += stueck
+                gezaehlt = len(text.split())
+                if gezaehlt != woerter:
+                    woerter = gezaehlt
+                    yield _ereignis({"stufe": "schreiben", "woerter": woerter})
+            quelle = _lege_quelle_an(
+                db,
+                sprecher,
+                art="llm",
+                titel=auftrag.thema.strip(),
+                parameter={
+                    **auftrag.model_dump(),
+                    "anbieter": konfiguration.llm_provider,
+                    "modell": konfiguration.llm_model,
+                },
+                text=text.strip(),
+                sprache=sprache,
+            )
+        except ValueError as fehler:
+            yield _ereignis({"fehler": str(fehler)})
+            return
+        except HTTPException as fehler:
+            yield _ereignis({"fehler": fehler.detail})
+            return
+        yield _ereignis({"quelle": quelle.model_dump()})
+
+    return StreamingResponse(
+        ereignisse(),
+        media_type="text/event-stream",
+        # Kein Zwischenspeicher unterwegs, sonst kämen alle Stände am Ende.
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+def _ereignis(daten: dict) -> str:
+    return f"data: {json.dumps(daten, ensure_ascii=False)}\n\n"
 
 
 @router.post("/upload", response_model=QuellenAntwort, status_code=201)

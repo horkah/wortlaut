@@ -588,7 +588,7 @@ DELETE /api/speakers/{id}/zugang            Zugang zurückziehen
 Daten - hinter dem Zugang eines Sprechers, der zugleich sagt, welcher:
 
 ```
-POST   /api/sources/llm                     { thema, altersspanne, umfang }
+POST   /api/sources/llm                     { thema, altersspanne, umfang } - Strom: laden, Wörter, Quelle
 POST   /api/sources/upload                  multipart: datei
 POST   /api/sources/erkennen                multipart: datei - liest, legt nichts an
 POST   /api/sources/text                    { text, titel, herkunft }

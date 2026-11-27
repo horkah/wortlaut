@@ -1,7 +1,7 @@
 """Die Textquelle „LLM" - Auswahl des Anbieters und der Weg nach draußen.
 
 Ohne Netz: Der einzige Punkt, an dem diese Datei die Maschine verlässt, ist
-`httpx.post`, und der wird hier ersetzt. Geprüft wird, was der Adapter
+`httpx.stream`, und der wird hier ersetzt. Geprüft wird, was der Adapter
 verschickt und was er aus einer Antwort macht - besonders aus einer kaputten.
 Ein Modell, das nicht antwortet, ist im Betrieb der Normalfall (Container aus,
 Modell nicht geladen), und die Meldung muss dann sagen, wo man nachsehen soll.
@@ -9,6 +9,7 @@ Modell nicht geladen), und die Meldung muss dann sagen, wo man nachsehen soll.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import httpx
@@ -19,20 +20,54 @@ from wortlaut.text import llm
 AUFTRAG = llm.Auftrag(thema="Ein Tag am Meer", altersspanne="Erwachsene", umfang=60)
 
 
-class FakeAntwort:
-    """So viel von `httpx.Response`, wie der Adapter anfasst."""
+class FakeStrom:
+    """So viel von einem `httpx.stream(...)`, wie der Adapter anfasst."""
 
-    def __init__(self, status_code: int = 200, daten: Any = None, text: str = "") -> None:
+    def __init__(self, status_code: int = 200, zeilen: list[str] | None = None, text: str = "") -> None:
         self.status_code = status_code
-        self._daten = daten
+        self._zeilen = zeilen or []
         self.text = text
 
-    def json(self) -> Any:
-        return self._daten
+    def __enter__(self) -> FakeStrom:
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        return None
+
+    def read(self) -> bytes:
+        return self.text.encode()
+
+    def iter_lines(self) -> Any:
+        return iter(self._zeilen)
 
 
-def antwort_mit(inhalt: str) -> FakeAntwort:
-    return FakeAntwort(daten={"choices": [{"message": {"content": inhalt}}]})
+def ereignis(daten: Any) -> str:
+    return f"data: {json.dumps(daten)}"
+
+
+def strom_mit(*stuecke: str) -> FakeStrom:
+    """Eine geglückte Antwort, Stück für Stück wie von Ollama."""
+    return FakeStrom(
+        zeilen=[
+            *(ereignis({"choices": [{"delta": {"content": stueck}}]}) for stueck in stuecke),
+            "",
+            ereignis({"choices": [{"delta": {}, "finish_reason": "stop"}]}),
+            "data: [DONE]",
+        ]
+    )
+
+
+def antwort_mit(inhalt: str) -> FakeStrom:
+    return strom_mit(inhalt)
+
+
+def fake_stream(antwort: FakeStrom, gesehen: dict[str, Any] | None = None) -> Any:
+    def stream(methode: str, url: str, **kwargs: Any) -> FakeStrom:
+        if gesehen is not None:
+            gesehen.update(methode=methode, url=url, **kwargs)
+        return antwort
+
+    return stream
 
 
 class TestAnbieterwahl:
@@ -51,7 +86,7 @@ class TestAnbieterwahl:
 
     def test_openai_kommt_ohne_schluessel_aus(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Der ganze Sinn des lokalen Ollama: kein Schlüssel, keine Rechnung.
-        monkeypatch.setattr(httpx, "post", lambda *a, **k: antwort_mit("Ein Satz."))
+        monkeypatch.setattr(httpx, "stream", fake_stream(antwort_mit("Ein Satz.")))
         text = llm.erzeuge_text(
             AUFTRAG,
             anbieter="openai",
@@ -83,13 +118,7 @@ class TestSprache:
 class TestOpenAiAdapter:
     def test_schickt_auftrag_und_systemanweisung(self, monkeypatch: pytest.MonkeyPatch) -> None:
         gesehen: dict[str, Any] = {}
-
-        def fake_post(url: str, **kwargs: Any) -> FakeAntwort:
-            gesehen["url"] = url
-            gesehen.update(kwargs)
-            return antwort_mit("Text.")
-
-        monkeypatch.setattr(httpx, "post", fake_post)
+        monkeypatch.setattr(httpx, "stream", fake_stream(antwort_mit("Text."), gesehen))
         llm.erzeuge_text(
             AUFTRAG,
             anbieter="openai",
@@ -101,7 +130,9 @@ class TestOpenAiAdapter:
         # Der Schrägstrich darf sich nicht verdoppeln.
         assert gesehen["url"] == "http://ollama:11434/v1/chat/completions"
         rumpf = gesehen["json"]
+        assert gesehen["methode"] == "POST"
         assert rumpf["model"] == "gemma2:9b"
+        assert rumpf["stream"] is True
         assert rumpf["messages"][0]["role"] == "system"
         assert rumpf["messages"][0]["content"] == llm.systemanweisung(sprachen.VORGABE)
         # Thema, Zielgruppe und Umfang müssen beim Modell ankommen.
@@ -112,9 +143,7 @@ class TestOpenAiAdapter:
 
     def test_ohne_schluessel_keine_leere_kopfzeile(self, monkeypatch: pytest.MonkeyPatch) -> None:
         gesehen: dict[str, Any] = {}
-        monkeypatch.setattr(
-            httpx, "post", lambda url, **k: (gesehen.update(k), antwort_mit("T."))[1]
-        )
+        monkeypatch.setattr(httpx, "stream", fake_stream(antwort_mit("T."), gesehen))
         llm.erzeuge_text(
             AUFTRAG, anbieter="openai", api_schluessel="", modell="m", basis_url="http://x/v1"
         )
@@ -123,20 +152,37 @@ class TestOpenAiAdapter:
 
     def test_mit_schluessel_wird_er_mitgeschickt(self, monkeypatch: pytest.MonkeyPatch) -> None:
         gesehen: dict[str, Any] = {}
-        monkeypatch.setattr(
-            httpx, "post", lambda url, **k: (gesehen.update(k), antwort_mit("T."))[1]
-        )
+        monkeypatch.setattr(httpx, "stream", fake_stream(antwort_mit("T."), gesehen))
         llm.erzeuge_text(
             AUFTRAG, anbieter="openai", api_schluessel="geheim", modell="m", basis_url="http://x/v1"
         )
         assert gesehen["headers"] == {"Authorization": "Bearer geheim"}
 
     def test_raum_am_rand_faellt_weg(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(httpx, "post", lambda *a, **k: antwort_mit("\n\n  Ein Satz.  \n"))
+        monkeypatch.setattr(httpx, "stream", fake_stream(antwort_mit("\n\n  Ein Satz.  \n")))
         text = llm.erzeuge_text(
             AUFTRAG, anbieter="openai", api_schluessel="", modell="m", basis_url="http://x/v1"
         )
         assert text == "Ein Satz."
+
+
+class TestStrom:
+    def test_liefert_die_stuecke_der_reihe_nach(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        # Was die Oberfläche mitzählt: jedes Stück, sobald es da ist.
+        monkeypatch.setattr(httpx, "stream", fake_stream(strom_mit("Ein ", "Tag ", "am Meer.")))
+        stuecke = list(
+            llm.stroeme_text(
+                AUFTRAG, anbieter="openai", api_schluessel="", modell="m", basis_url="http://x/v1"
+            )
+        )
+        assert stuecke == ["Ein ", "Tag ", "am Meer."]
+
+    def test_fehlende_einstellung_schon_beim_aufruf(self) -> None:
+        # Vor dem ersten Stück - sonst stünde der Fehler erst im laufenden Strom.
+        with pytest.raises(ValueError, match="WORTLAUT_LLM_BASE_URL"):
+            llm.stroeme_text(AUFTRAG, anbieter="openai", api_schluessel="", modell="m")
+        with pytest.raises(ValueError, match="WORTLAUT_LLM_API_KEY"):
+            llm.stroeme_text(AUFTRAG, anbieter="anthropic", api_schluessel="", modell="m")
 
 
 class TestWennEsKlemmt:
@@ -145,7 +191,7 @@ class TestWennEsKlemmt:
         def wirft(*args: Any, **kwargs: Any) -> None:
             raise httpx.ConnectError("connection refused")
 
-        monkeypatch.setattr(httpx, "post", wirft)
+        monkeypatch.setattr(httpx, "stream", wirft)
         with pytest.raises(ValueError, match="nicht erreichbar"):
             llm.erzeuge_text(
                 AUFTRAG, anbieter="openai", api_schluessel="", modell="m", basis_url="http://x/v1"
@@ -155,8 +201,8 @@ class TestWennEsKlemmt:
         # 404 heißt bei Ollama fast immer: Modell nicht geladen.
         monkeypatch.setattr(
             httpx,
-            "post",
-            lambda *a, **k: FakeAntwort(status_code=404, text='{"error":"model not found"}'),
+            "stream",
+            fake_stream(FakeStrom(status_code=404, text='{"error":"model not found"}')),
         )
         with pytest.raises(ValueError, match="404") as fehler:
             llm.erzeuge_text(
@@ -165,14 +211,18 @@ class TestWennEsKlemmt:
         assert "model not found" in str(fehler.value)
 
     def test_unerwartete_antwort(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(httpx, "post", lambda *a, **k: FakeAntwort(daten={"kein": "choices"}))
+        monkeypatch.setattr(
+            httpx, "stream", fake_stream(FakeStrom(zeilen=[ereignis({"kein": "choices"})]))
+        )
         with pytest.raises(ValueError, match="Unerwartete Antwort"):
             llm.erzeuge_text(
                 AUFTRAG, anbieter="openai", api_schluessel="", modell="m", basis_url="http://x/v1"
             )
 
     def test_leere_auswahl(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(httpx, "post", lambda *a, **k: FakeAntwort(daten={"choices": []}))
+        monkeypatch.setattr(
+            httpx, "stream", fake_stream(FakeStrom(zeilen=[ereignis({"choices": []})]))
+        )
         with pytest.raises(ValueError, match="Unerwartete Antwort"):
             llm.erzeuge_text(
                 AUFTRAG, anbieter="openai", api_schluessel="", modell="m", basis_url="http://x/v1"
