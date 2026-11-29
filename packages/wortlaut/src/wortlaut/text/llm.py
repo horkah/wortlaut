@@ -106,52 +106,79 @@ def _openai(
 def _openai_stuecke(
     auftrag: Auftrag, *, api_schluessel: str, modell: str, basis_url: str
 ) -> Iterator[str]:
-    import json
-
     import httpx
 
+    url = f"{basis_url.rstrip('/')}/chat/completions"
     kopf = {"Authorization": f"Bearer {api_schluessel}"} if api_schluessel else {}
+    rumpf = {
+        "model": modell,
+        "messages": [
+            {"role": "system", "content": systemanweisung(auftrag.sprache)},
+            {"role": "user", "content": _nutzeranweisung(auftrag)},
+        ],
+        # Ollama deckelt sonst früh; großzügig am Umfang bemessen.
+        "max_tokens": max(512, auftrag.umfang * 4),
+        # Denkende Modelle wie gemma4 verbrauchen sonst einen wechselnd großen
+        # Teil von `max_tokens` fürs Nachdenken, und der Text bricht ab.
+        "reasoning_effort": "none",
+        "stream": True,
+    }
+
+    def oeffne():
+        # Beim ersten Aufruf lädt ein lokales Modell erst in den Speicher;
+        # so lange kommt kein Stück.
+        return httpx.stream("POST", url, headers=kopf, json=rumpf, timeout=300)
+
     try:
-        with httpx.stream(
-            "POST",
-            f"{basis_url.rstrip('/')}/chat/completions",
-            headers=kopf,
-            json={
-                "model": modell,
-                "messages": [
-                    {"role": "system", "content": systemanweisung(auftrag.sprache)},
-                    {"role": "user", "content": _nutzeranweisung(auftrag)},
-                ],
-                # Ollama deckelt sonst früh; großzügig am Umfang bemessen.
-                "max_tokens": max(512, auftrag.umfang * 4),
-                "stream": True,
-            },
-            # Beim ersten Aufruf lädt ein lokales Modell erst in den Speicher;
-            # so lange kommt kein Stück.
-            timeout=300,
-        ) as antwort:
-            if antwort.status_code != 200:
+        with oeffne() as antwort:
+            if antwort.status_code == 400:
                 antwort.read()
-                raise ValueError(
-                    f"Textquelle antwortete mit {antwort.status_code}: {antwort.text[:200]}"
-                )
-            # Server-Sent Events: je Zeile `data: {…}`, am Ende `data: [DONE]`.
-            for zeile in antwort.iter_lines():
-                if not zeile.startswith("data:"):
-                    continue
-                inhalt = zeile[len("data:") :].strip()
-                if inhalt == "[DONE]":
-                    break
-                try:
-                    stueck = json.loads(inhalt)["choices"][0]["delta"].get("content")
-                except (ValueError, KeyError, IndexError, TypeError, AttributeError) as fehler:
-                    raise ValueError(
-                        f"Unerwartete Antwort der Textquelle: {inhalt[:200]}"
-                    ) from fehler
-                if stueck:
-                    yield stueck
+            # Wer `reasoning_effort` nicht kennt, weist die Anfrage ab; dann
+            # ohne, ein Modell ohne Nachdenken braucht es nicht.
+            abgewiesen = antwort.status_code == 400 and "reasoning" in antwort.text.lower()
+            if not abgewiesen:
+                yield from _openai_lies(antwort)
+                return
+        del rumpf["reasoning_effort"]
+        with oeffne() as antwort:
+            yield from _openai_lies(antwort)
     except httpx.HTTPError as fehler:
         raise ValueError(f"Textquelle nicht erreichbar: {fehler}") from fehler
+
+
+def _openai_lies(antwort) -> Iterator[str]:
+    import json
+
+    if antwort.status_code != 200:
+        antwort.read()
+        raise ValueError(f"Textquelle antwortete mit {antwort.status_code}: {antwort.text[:200]}")
+    geschrieben = False
+    ende = None
+    # Server-Sent Events: je Zeile `data: {…}`, am Ende `data: [DONE]`.
+    for zeile in antwort.iter_lines():
+        if not zeile.startswith("data:"):
+            continue
+        inhalt = zeile[len("data:") :].strip()
+        if inhalt == "[DONE]":
+            break
+        try:
+            wahl = json.loads(inhalt)["choices"][0]
+            stueck = wahl["delta"].get("content")
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as fehler:
+            raise ValueError(f"Unerwartete Antwort der Textquelle: {inhalt[:200]}") from fehler
+        ende = wahl.get("finish_reason") or ende
+        if stueck:
+            geschrieben = True
+            yield stueck
+    # Ein abgeschnittener Text wäre als Vorlage unbrauchbar: Der letzte Satz
+    # hörte mitten im Wort auf.
+    if ende == "length":
+        raise ValueError(
+            "Das Sprachmodell hat vor dem Ende des Textes aufgehört. "
+            "Bitte noch einmal oder mit kleinerem Umfang."
+        )
+    if not geschrieben:
+        raise ValueError("Das Sprachmodell hat keinen Text geschrieben.")
 
 
 def _anthropic(
