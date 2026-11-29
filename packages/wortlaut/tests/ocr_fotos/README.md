@@ -24,3 +24,6 @@ aushang_schraeg.txt    der Text, der wirklich im Bild steht
   sie zählt nur, was die beiden Verfahren voneinander abweichen.
 - Der Name sagt, was das Foto schwer macht (`schraeg`, `trapez`,
   `bildschirm`, `gewoelbt`, `dunkel`, `quer`).
+
+`messen.py` misst alle Fotos des Ordners; was dabei herauskam, steht in
+`BEFUND.md`.

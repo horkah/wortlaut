@@ -1,0 +1,13 @@
+VISITENKARTEN
+
+Anna Müller
+Geschatt.führierm
+01234:567890
+anna mueller@example.com
+Musterstraße 123
+
+Anna
+Müller
+Geschäftsführerin
+01234:567890
+anna.mueller@example.com

@@ -1,0 +1,8 @@
+C.meier
+FRISEURMEISTER
+01234 Kleinstadt
+Hauptweg 12
+@c.meier
+www.meier.com
+
+T. 01234 567890
