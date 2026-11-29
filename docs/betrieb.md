@@ -318,6 +318,7 @@ Verwaltung und wer den Trainerschlüssel im Browser hat.
 | `Keine Textquelle konfiguriert` | `WORTLAUT_LLM_PROVIDER` ist leer - Upload nutzen oder Anbieter setzen |
 | `Textquelle nicht erreichbar` | `WORTLAUT_LLM_BASE_URL` zeigt ins Leere; `docker compose ps` (läuft „ollama"?), `docker compose exec ollama ollama list` |
 | `Textquelle antwortete mit 404` | das Modell ist nicht geladen - `docker compose exec ollama ollama pull <modell>` |
+| kein Schalter **Mit KI lesen** | Ollama kennt `WORTLAUT_OCR_MODEL` nicht - `docker compose exec ollama ollama pull gemma4:e2b` |
 | Aufnahmeknopf ohne Wirkung | `MediaRecorder` braucht HTTPS oder `localhost` |
 | Aufnahmen durchweg sehr leise | unter „Audio → Mikrofon" **Automatisch einmessen**; sonst [Leises Mikrofon](#leises-mikrofon-unter-linux) |
 | Pegelbalken bleibt auf „still" | anderes Gerät geöffnet - im Test ausdrücklich wählen; echte Namen gibt der Browser erst nach der Erlaubnis heraus |

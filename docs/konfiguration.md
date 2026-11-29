@@ -61,6 +61,8 @@ Einzelheiten: `wortlaut/rechenwerk.py`.
 | `WORTLAUT_LLM_API_KEY` | leer | bei lokalem Ollama leer |
 | `WORTLAUT_LLM_MODEL` | `gemma2:9b` | für ein paar Vorlesesätze genügt ein kleines Modell |
 | `WORTLAUT_LLM_BASE_URL` | leer | nur bei `openai`, z. B. `http://ollama:11434/v1` |
+| `WORTLAUT_OCR_MODEL` | `gemma4:e2b` | Ollama-Modell für **Mit KI lesen**; leer = nur Tesseract. Gezogen mit `ollama pull` |
+| `WORTLAUT_OCR_BASE_URL` | `http://ollama:11434` | wo dieses Ollama läuft |
 | `WORTLAUT_AUSWERTUNG_MODELLE` | `small,medium,large-v3` | welche Grundmodelle antreten - in der Auswertung und in der Modelltafel von `lernen` |
 
 Leer heißt bei allen drei Geheimnissen abgeschaltet, nicht offen. Aufsicht und

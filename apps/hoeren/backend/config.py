@@ -23,6 +23,12 @@ class Einstellungen(Grundeinstellungen):
     # von Groq, Gemini, Mistral.
     llm_base_url: str = ""
 
+    # Fotos mit KI lesen (`wortlaut/text/ki_lesen.py`): ein Ollama-Modell, das
+    # Bilder versteht. Leer heißt: nur Tesseract. Wählbar ist der Weg, sobald
+    # Ollama das Modell kennt; gelesen wird ohne KI, bis jemand sie einschaltet.
+    ocr_model: str = "gemma4:e2b"
+    ocr_base_url: str = "http://ollama:11434"
+
     # Die drei Geheimnisse. Leer heißt jeweils abgeschaltet, nicht offen -
     # keine Installation weiß, ob sie eine Entwicklungsinstallation ist.
     #

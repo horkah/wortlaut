@@ -108,6 +108,95 @@ class TestErkennen:
         assert "Zeichenerkennung" in antwort.json()["detail"]
 
 
+class TestMitKi:
+    """Der zweite Weg für Fotos. Das Modell selbst wird nicht angerufen."""
+
+    PUNKT = bytes.fromhex(
+        "89504e470d0a1a0a0000000d494844520000000100000001080600000"
+        "01f15c4890000000a49444154789c6360000002000100ffff0300000600"
+        "05579bf7b40000000049454e44ae426082"
+    )
+
+    def test_ohne_modell_bietet_die_auskunft_keine_ki_an(self, klient: TestClient) -> None:
+        # WORTLAUT_OCR_MODEL ist im Test leer.
+        assert klient.get("/api/sources/erkennung").json()["ki"] is None
+
+    def test_die_auskunft_nennt_modell_und_ladezeit(
+        self, klient: TestClient, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from apps.hoeren.backend.api import sources
+        from wortlaut.text import ollama
+
+        monkeypatch.setattr(
+            sources.ollama,
+            "zustand",
+            lambda url, modell: ollama.Modellzustand("gemma4:e2b", False, 39),
+        )
+        ki = klient.get("/api/sources/erkennung").json()["ki"]
+        assert ki == {"modell": "gemma4:e2b", "geladen": False, "ladezeit_s": 39}
+
+    def test_mit_ki_liest_das_modell(
+        self, klient: TestClient, sprecher: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from apps.hoeren.backend.api import sources
+
+        monkeypatch.setenv("WORTLAUT_OCR_MODEL", "gemma4:e2b")
+        sources.einstellungen.cache_clear()
+        monkeypatch.setattr(sources.ocr, "ist_bild", lambda inhalt: True)
+        gesehen = {}
+
+        def liest(inhalt: bytes, *, basis_url: str, modell: str) -> str:
+            gesehen.update(modell=modell, basis_url=basis_url)
+            return "Hausversammlung am Donnerstag"
+
+        monkeypatch.setattr(sources.ki_lesen, "aus_bild", liest)
+        antwort = klient.post(
+            f"/api/sources/erkennen?sprecher={sprecher}",
+            files={"datei": ("aushang.png", self.PUNKT, "image/png")},
+            data={"ki": "true"},
+        )
+        assert antwort.status_code == 200, antwort.text
+        assert antwort.json() == {
+            "text": "Hausversammlung am Donnerstag",
+            "herkunft": "ki",
+            "seiten": None,
+        }
+        assert gesehen == {"modell": "gemma4:e2b", "basis_url": "http://ollama:11434"}
+
+    def test_ohne_den_schalter_liest_tesseract(
+        self, klient: TestClient, sprecher: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Die Vorgabe ist ohne KI - auch wo ein Modell eingerichtet ist.
+        from apps.hoeren.backend.api import sources
+
+        monkeypatch.setenv("WORTLAUT_OCR_MODEL", "gemma4:e2b")
+        sources.einstellungen.cache_clear()
+        monkeypatch.setattr(sources.ocr, "ist_bild", lambda inhalt: True)
+        monkeypatch.setattr(sources.ocr, "aus_bild", lambda inhalt, sprache: "von Tesseract")
+        monkeypatch.setattr(
+            sources.ki_lesen, "aus_bild", lambda *_, **__: pytest.fail("KI ungefragt")
+        )
+        antwort = klient.post(
+            f"/api/sources/erkennen?sprecher={sprecher}",
+            files={"datei": ("aushang.png", self.PUNKT, "image/png")},
+        )
+        assert antwort.json()["herkunft"] == "erkannt"
+
+    def test_ohne_modell_kommt_mit_ki_eine_klare_ansage(
+        self, klient: TestClient, sprecher: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from apps.hoeren.backend.api import sources
+
+        monkeypatch.setattr(sources.ocr, "ist_bild", lambda inhalt: True)
+        antwort = klient.post(
+            f"/api/sources/erkennen?sprecher={sprecher}",
+            files={"datei": ("aushang.png", self.PUNKT, "image/png")},
+            data={"ki": "true"},
+        )
+        assert antwort.status_code == 409
+        assert "KI-Modell" in antwort.json()["detail"]
+
+
 class TestUpload:
     def test_erzeugt_sprecheinheiten(self, klient: TestClient, sprecher: str, quelle: str) -> None:
         liste = klient.get(f"/api/sources?sprecher={sprecher}").json()
@@ -207,6 +296,36 @@ class TestLLM:
 
         assert lies_ereignisse(antwort.text)[-1] == {"fehler": "Textquelle nicht erreichbar: weg"}
         assert klient.get(f"/api/sources?sprecher={sprecher}").json() == []
+
+    def test_beim_laden_kommt_die_vorhersage_mit(
+        self, klient: TestClient, sprecher: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Ein lokales Modell, noch nicht geladen: Die Oberfläche soll sagen
+        # können, wie lange das Laden dauert.
+        from apps.hoeren.backend.api import sources
+        from wortlaut.text import ollama
+
+        monkeypatch.setenv("WORTLAUT_LLM_PROVIDER", "openai")
+        sources.einstellungen.cache_clear()
+        monkeypatch.setattr(
+            sources.ollama,
+            "zustand",
+            lambda url, modell: ollama.Modellzustand(modell, False, 33),
+        )
+        monkeypatch.setattr(
+            sources.llm, "stroeme_text", lambda *_, **__: iter(["Auf dem Markt gibt es Obst."])
+        )
+
+        antwort = klient.post(
+            f"/api/sources/llm?sprecher={sprecher}",
+            json={"thema": "Wochenmarkt", "altersspanne": "8-12", "umfang": 120},
+        )
+        assert lies_ereignisse(antwort.text)[0] == {
+            "stufe": "laden",
+            "geladen": False,
+            "ladezeit_s": 33,
+        }
+        assert klient.get("/api/sources/llm/zustand").json()["ladezeit_s"] == 33
 
 
 def lies_ereignisse(rumpf: str) -> list[dict]:

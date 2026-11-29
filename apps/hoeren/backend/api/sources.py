@@ -7,15 +7,17 @@ Warteschlange. Herkunft und Parameter stehen in `text_sources.parameter`.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import Iterator
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 from wortlaut import ids
-from wortlaut.text import chunker, llm, ocr, upload
+from wortlaut.text import chunker, ki_lesen, llm, ocr, ollama, upload
 
 from ..config import einstellungen
 from ..db.models import GUELTIG, Aufnahme, jetzt, Textquelle, Vorlage
@@ -52,10 +54,25 @@ class ErkannterText(BaseModel):
     """Was aus einer Datei herausgelesen wurde - noch nichts davon gespeichert."""
 
     text: str
-    # `gelesen` (Textebene) oder `erkannt` (aus dem Bild geraten) - wie genau
-    # jemand hinsehen muss.
+    # `gelesen` (Textebene), `erkannt` (Tesseract) oder `ki` (ein Sprachmodell
+    # hat das Bild abgeschrieben) - wie genau jemand hinsehen muss.
     herkunft: str
     seiten: int | None = None
+
+
+class Modellzustand(BaseModel):
+    """Ein lokales Modell: ob es geladen ist und was das Laden dauert."""
+
+    modell: str
+    geladen: bool
+    ladezeit_s: int
+
+
+class Erkennung(BaseModel):
+    moeglich: bool
+    formate: list[str]
+    # Der Weg über ein Sprachmodell - `None`, wo es keines gibt.
+    ki: Modellzustand | None = None
 
 
 class EigenerText(BaseModel):
@@ -65,6 +82,21 @@ class EigenerText(BaseModel):
     titel: str = Field(default="", max_length=200)
     # Woher er kam - nur fürs Protokoll.
     herkunft: str = Field(default="eingefügt", max_length=40)
+
+
+def _modellzustand(basis_url: str, modell: str) -> Modellzustand | None:
+    stand = ollama.zustand(basis_url, modell)
+    if stand is None:
+        return None
+    return Modellzustand(modell=stand.modell, geladen=stand.geladen, ladezeit_s=stand.ladezeit_s)
+
+
+def _llm_zustand() -> Modellzustand | None:
+    """Nur für ein lokales Modell hinter Ollama; ein Dienst lädt nichts sichtbar."""
+    konfiguration = einstellungen()
+    if konfiguration.llm_provider != "openai":
+        return None
+    return _modellzustand(konfiguration.llm_base_url, konfiguration.llm_model)
 
 
 def _als_antwort(quelle: Textquelle, einheiten: int) -> QuellenAntwort:
@@ -79,6 +111,16 @@ def _als_antwort(quelle: Textquelle, einheiten: int) -> QuellenAntwort:
     )
 
 
+@router.get("/llm/zustand", response_model=Modellzustand | None)
+def llm_zustand() -> Modellzustand | None:
+    """Ob das Sprachmodell geladen ist und wie lange das Laden dauert -
+    damit die Oberfläche vorher sagen kann, dass der erste Text länger braucht.
+
+    Ohne Wächter: keine Auskunft über einen Menschen.
+    """
+    return _llm_zustand()
+
+
 @router.post("/llm")
 def aus_llm(
     sprecher: SprecherId, sprache: Sprache, auftrag: LLMAuftrag, db: Datenbank
@@ -90,7 +132,8 @@ def aus_llm(
     Antwort ist deshalb ein Strom von Server-Sent Events, je eines als
     `data: {…}`:
 
-    * `{"stufe": "laden"}` - sofort; bis das erste Wort kommt.
+    * `{"stufe": "laden"}` - sofort; bis das erste Wort kommt. Bei einem
+      Modell hinter Ollama dazu `geladen` und `ladezeit_s`.
     * `{"stufe": "schreiben", "woerter": n}` - mit jedem neuen Wort.
     * `{"quelle": {…}}` - zuletzt, die angelegte Quelle.
     * `{"fehler": "…"}` - statt der Quelle, wenn es unterwegs scheitert.
@@ -110,12 +153,21 @@ def aus_llm(
     except ValueError as fehler:
         raise HTTPException(status_code=400, detail=str(fehler)) from fehler
 
+    zustand = _llm_zustand()
+
     def ereignisse() -> Iterator[str]:
-        yield _ereignis({"stufe": "laden"})
+        laden: dict = {"stufe": "laden"}
+        if zustand is not None:
+            laden |= {"geladen": zustand.geladen, "ladezeit_s": zustand.ladezeit_s}
+        yield _ereignis(laden)
+        beginn = time.monotonic()
         text = ""
         woerter = 0
         try:
             for stueck in stuecke:
+                if not text and zustand is not None and not zustand.geladen:
+                    # Bis zum ersten Stück hat das Modell geladen.
+                    ollama.merke_ladezeit(zustand.modell, time.monotonic() - beginn)
                 text += stueck
                 gezaehlt = len(text.split())
                 if gezaehlt != woerter:
@@ -180,18 +232,30 @@ async def aus_upload(
     )
 
 
-@router.get("/erkennung", response_model=dict)
-def erkennung_moeglich() -> dict:
+@router.get("/erkennung", response_model=Erkennung)
+def erkennung_moeglich() -> Erkennung:
     """Ob dieser Server Bilder lesen kann - damit die Oberfläche nichts verspricht.
+
+    `ki` steht da, wenn Ollama das Lesemodell (`WORTLAUT_OCR_MODEL`) kennt -
+    ein zweiter Weg neben Tesseract, kein Ersatz dafür.
 
     Ohne Wächter: keine Auskunft über einen Menschen.
     """
-    return {"moeglich": ocr.verfuegbar(), "formate": list(ocr.UNTERSTUETZT)}
+    konfiguration = einstellungen()
+    ki = _modellzustand(konfiguration.ocr_base_url, konfiguration.ocr_model)
+    return Erkennung(
+        moeglich=ocr.verfuegbar(),
+        formate=list(ocr.UNTERSTUETZT),
+        ki=ki,
+    )
 
 
 @router.post("/erkennen", response_model=ErkannterText)
 async def erkenne(
-    sprecher: SprecherId, sprache: Sprache, datei: UploadFile = File()
+    sprecher: SprecherId,
+    sprache: Sprache,
+    datei: UploadFile = File(),
+    ki: bool = Form(False),
 ) -> ErkannterText:
     """Eine Datei lesen und den Text **zurückgeben**, ohne etwas zu speichern.
 
@@ -199,6 +263,10 @@ async def erkenne(
     sonst über Vorlage und Aufnahme ins Training und zählte als Abweichung
     des Sprechers. Ein PDF mit Textebene wird gelesen, eines ohne und jedes
     Bild erkannt; `herkunft` sagt, was geschah.
+
+    Mit `ki` liest ein Bild das Sprachmodell statt Tesseract
+    (`wortlaut/text/ki_lesen.py`) - in einem eigenen Faden, denn das erste
+    Mal lädt es eine halbe Minute.
     """
     inhalt = await datei.read()
     if len(inhalt) > MAX_UPLOAD_BYTES:
@@ -212,6 +280,25 @@ async def erkenne(
         if upload.pdf_hat_text(inhalt):
             return ErkannterText(text=upload.lies_text(inhalt, "x.pdf"), herkunft="gelesen")
         return ErkannterText(text=_erkannt(lambda: ocr.aus_pdf(inhalt, sprache)), herkunft="erkannt")
+
+    if ki and ocr.ist_bild(inhalt):
+        konfiguration = einstellungen()
+        if not konfiguration.ocr_model:
+            raise HTTPException(
+                status_code=409, detail="Auf diesem Server ist kein KI-Modell zum Lesen eingerichtet."
+            )
+        try:
+            text = await run_in_threadpool(
+                ki_lesen.aus_bild,
+                inhalt,
+                basis_url=konfiguration.ocr_base_url,
+                modell=konfiguration.ocr_model,
+            )
+        except ocr.OcrFehler as fehler:
+            raise HTTPException(status_code=400, detail=str(fehler)) from fehler
+        if not text.strip():
+            raise HTTPException(status_code=400, detail="Auf dieser Vorlage war kein Text zu erkennen.")
+        return ErkannterText(text=text, herkunft="ki")
 
     if ocr.ist_bild(inhalt):
         return ErkannterText(

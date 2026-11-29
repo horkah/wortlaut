@@ -116,8 +116,23 @@ export const zugangZurueckziehen = (sprecher: string) =>
 
 export const quellen = () => anfrage<Quelle[]>('/sources');
 
-/** Wie weit das Sprachmodell ist: noch beim Laden oder schon beim Schreiben. */
-export type Erzeugung = { stufe: 'laden' } | { stufe: 'schreiben'; woerter: number };
+/**
+ * Ein lokales Modell hinter Ollama: ob es schon in der Karte liegt und was das
+ * Laden voraussichtlich dauert (`backend/api/sources.py`, `Modellzustand`).
+ */
+export type Modellzustand = { modell: string; geladen: boolean; ladezeit_s: number };
+
+/** Ob das Sprachmodell für „Text erzeugen" geladen ist - `null` bei einem Dienst. */
+export const llmZustand = () => anfrage<Modellzustand | null>('/sources/llm/zustand');
+
+/**
+ * Wie weit das Sprachmodell ist: noch beim Laden oder schon beim Schreiben.
+ * Beim Laden sagt ein lokales Modell, ob es schon geladen war und was das
+ * Laden dauert.
+ */
+export type Erzeugung =
+  | { stufe: 'laden'; geladen?: boolean; ladezeit_s?: number }
+  | { stufe: 'schreiben'; woerter: number };
 
 /**
  * Text erzeugen lassen und als Quelle anlegen; `melde` hört jeden
@@ -160,8 +175,11 @@ export function quelleAusDatei(datei: File) {
 /** Was aus einer Datei herausgelesen wurde - noch nichts davon gespeichert. */
 export type ErkannterText = {
   text: string;
-  /** `gelesen` steht so da; `erkannt` ist geraten und will nachgesehen werden. */
-  herkunft: 'gelesen' | 'erkannt';
+  /**
+   * `gelesen` steht so da; `erkannt` ist geraten und will nachgesehen werden;
+   * `ki` hat ein Sprachmodell abgeschrieben - es glättet, was es nicht kennt.
+   */
+  herkunft: 'gelesen' | 'erkannt' | 'ki';
 };
 
 /**
@@ -172,15 +190,21 @@ export type ErkannterText = {
  * in die Aufnahme - der Mensch spricht ja nach, was dasteht - und von dort ins
  * Training, wo er als Abweichung des Sprechers zählte.
  */
-export function textErkennen(datei: File) {
+export function textErkennen(datei: File, ki = false) {
   const formular = new FormData();
   formular.append('datei', datei);
+  formular.append('ki', String(ki));
   return anfrage<ErkannterText>('/sources/erkennen', { method: 'POST', body: formular });
 }
 
-/** Ob dieser Server Bilder lesen kann - sonst gibt es den Weg gar nicht. */
+/**
+ * Ob dieser Server Bilder lesen kann - sonst gibt es den Weg gar nicht. `ki`
+ * steht da, wo zusätzlich ein Sprachmodell Bilder abschreiben kann.
+ */
 export const erkennungMoeglich = () =>
-  anfrage<{ moeglich: boolean; formate: string[] }>('/sources/erkennung');
+  anfrage<{ moeglich: boolean; formate: string[]; ki: Modellzustand | null }>(
+    '/sources/erkennung',
+  );
 
 /** Text übernehmen, den ein Mensch vor sich gesehen hat. */
 export const quelleAusText = (eingabe: { text: string; titel: string; herkunft: string }) =>

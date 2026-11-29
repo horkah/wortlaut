@@ -9,6 +9,7 @@
   import Papierkorb from '$ui/Papierkorb.svelte';
   import {
     erkennungMoeglich,
+    llmZustand,
     quelleAusDatei,
     quelleAusLLM,
     quelleAusText,
@@ -18,16 +19,26 @@
     quellen,
     textErkennen,
     type Erzeugung,
+    type Modellzustand,
     type Quelle,
   } from '../lib/api';
-  import { gehZu } from '../lib/zustand.svelte';
+  import Ladestand from '../lib/Ladestand.svelte';
+  import { gehZu, setzeKiLesen, zustand } from '../lib/zustand.svelte';
 
   let liste = $state<Quelle[]>([]);
   let fehler = $state('');
   let laeuft = $state(false);
-  // Ob gerade eine Datei oder ein Kamerabild gelesen wird - ohne Knopf steht
-  // der Zustand neben dem Feld.
-  let liest = $state(false);
+  /**
+   * Was gerade gelesen wird - eine Datei, ein Kamerabild, eine Einfügung.
+   * Ohne Knopf steht der Zustand unter dem Feld. Liest die KI und ist ihr
+   * Modell noch nicht geladen, ist `erwartet` die vorhergesagte Dauer.
+   */
+  let lesung = $state<{ seit: number; ki: boolean; erwartet: number | null } | null>(null);
+
+  // Die beiden lokalen Modelle: ob sie geladen sind und was das Laden dauert.
+  // `null`, wo es keines gibt - dann fehlt der Hinweis, nicht der Weg.
+  let llmModell = $state<Modellzustand | null>(null);
+  let kiModell = $state<Modellzustand | null>(null);
 
   let thema = $state('');
   let altersspanne = $state('Erwachsene');
@@ -38,19 +49,14 @@
    * sonst. `umfang` ist der des Auftrags - das Feld darf sich derweil ändern.
    */
   let erzeugung = $state<{ stand: Erzeugung; umfang: number; seit: number } | null>(null);
-  let jetzt = $state(Date.now());
-  const erzeugt = $derived(erzeugung !== null);
-  const laedt = $derived(erzeugung?.stand.stufe === 'laden');
   const woerter = $derived(erzeugung?.stand.stufe === 'schreiben' ? erzeugung.stand.woerter : 0);
   const anteil = $derived(erzeugung ? Math.min(1, woerter / erzeugung.umfang) : 0);
-  const sekunden = $derived(erzeugung ? Math.max(0, Math.floor((jetzt - erzeugung.seit) / 1000)) : 0);
-
-  // Die Uhr läuft nur, solange erzeugt wird.
-  $effect(() => {
-    if (!erzeugt) return;
-    const uhr = setInterval(() => (jetzt = Date.now()), 1000);
-    return () => clearInterval(uhr);
-  });
+  // Was das Laden des Sprachmodells dauert - nur wenn es nicht schon geladen war.
+  const ladeErwartung = $derived(
+    erzeugung?.stand.stufe === 'laden' && erzeugung.stand.geladen === false
+      ? (erzeugung.stand.ladezeit_s ?? null)
+      : null,
+  );
 
   /**
    * Der Prüfschritt: Was gelesen oder erkannt wurde, steht hier, bis jemand
@@ -95,23 +101,48 @@
     liste = await quellen();
   }
 
-  // Einmal beim Aufbau: Ob der Server Bilder lesen kann, ändert sich nicht,
-  // solange die Seite offen ist.
-  $effect(() => {
+  // Ob ein Bild mit KI gelesen wird: eingeschaltet und auf diesem Server möglich.
+  const mitKi = $derived(kannErkennen && kiModell !== null && zustand.kiLesen);
+
+  /**
+   * Ob der Server Bilder lesen kann und ob die KI dafür geladen ist. Beim
+   * Aufbau und nach jedem Lesen mit KI - Ollama gibt ein Modell nach einer
+   * Pause wieder ab, dann gilt die Ladezeit erneut.
+   */
+  function frageErkennung() {
     erkennungMoeglich()
       .then((antwort) => {
         kannErkennen = antwort.moeglich;
         bildformate = antwort.moeglich ? ',' + antwort.formate.join(',') : '';
+        kiModell = antwort.ki;
       })
       .catch(() => {
         // Keine Auskunft, keine Meldung: Dann bleibt es beim Hochladen von Text.
       });
+  }
+
+  function frageLlm() {
+    llmZustand()
+      .then((antwort) => (llmModell = antwort))
+      .catch(() => (llmModell = null));
+  }
+
+  $effect(() => {
+    frageErkennung();
+    frageLlm();
   });
 
-  async function lies(arbeit: () => Promise<unknown>) {
-    liest = true;
-    await fuehreAus(arbeit);
-    liest = false;
+  /** Lesen, mit Zustand unter dem Feld. `bild` heißt: Die KI darf ran. */
+  async function lies(arbeit: (ki: boolean) => Promise<unknown>, bild: boolean) {
+    const ki = bild && mitKi;
+    lesung = {
+      seit: Date.now(),
+      ki,
+      erwartet: ki && kiModell && !kiModell.geladen ? kiModell.ladezeit_s : null,
+    };
+    await fuehreAus(() => arbeit(ki));
+    lesung = null;
+    if (ki) frageErkennung();
   }
 
   async function fuehreAus(arbeit: () => Promise<unknown>) {
@@ -130,8 +161,7 @@
   const ausLLM = (ereignis: SubmitEvent) => {
     ereignis.preventDefault();
     const auftrag = { thema, altersspanne, umfang };
-    jetzt = Date.now();
-    erzeugung = { stand: { stufe: 'laden' }, umfang, seit: jetzt };
+    erzeugung = { stand: { stufe: 'laden' }, umfang, seit: Date.now() };
     fuehreAus(async () => {
       try {
         await quelleAusLLM(auftrag, (stand) => {
@@ -139,6 +169,7 @@
         });
       } finally {
         erzeugung = null;
+        frageLlm();
       }
     });
   };
@@ -176,11 +207,11 @@
   function ausKamera() {
     const aufgenommen = kamerabild?.[0];
     if (!aufgenommen) return;
-    lies(async () => {
-      const gelesen = await textErkennen(aufgenommen);
+    lies(async (ki) => {
+      const gelesen = await textErkennen(aufgenommen, ki);
       oeffneEntwurf(gelesen.text, 'Aufnahme', gelesen.herkunft, aufgenommen);
       kamerabild = null;
-    });
+    }, true);
   }
 
   /**
@@ -194,12 +225,12 @@
     feld.value = '';
     if (!gewaehlt) return;
     if (ZUR_ANSICHT.test(gewaehlt.name)) {
-      lies(async () => {
-        const gelesen = await textErkennen(gewaehlt);
+      lies(async (ki) => {
+        const gelesen = await textErkennen(gewaehlt, ki);
         oeffneEntwurf(gelesen.text, gewaehlt.name, gelesen.herkunft, gewaehlt);
-      });
+      }, !/\.pdf$/i.test(gewaehlt.name));
     } else {
-      lies(() => quelleAusDatei(gewaehlt));
+      lies(() => quelleAusDatei(gewaehlt), false);
     }
   };
 
@@ -231,10 +262,10 @@
         : new File([roh], `einfügung.${(roh.type.split('/')[1] || 'png').split('+')[0]}`, {
             type: roh.type,
           });
-      fuehreAus(async () => {
-        const gelesen = await textErkennen(datei);
+      lies(async (ki) => {
+        const gelesen = await textErkennen(datei, ki);
         oeffneEntwurf(gelesen.text, 'Aus der Zwischenablage', gelesen.herkunft, datei);
-      });
+      }, true);
       return;
     }
 
@@ -313,6 +344,9 @@
       (kannErkennen
         ? ' - oder das Foto einer Seite, ein eingescanntes PDF, ein Bild aus der Zwischenablage. Der Text wird dann erkannt; das Kamerasymbol öffnet direkt die Kamera. Auf dem iPhone erkennt langes Drücken auf das Bild den Text oft besser, und er lässt sich kopieren und einfügen.'
         : '.') +
+      (kannErkennen && kiModell
+        ? ` „Mit KI lesen“ lässt ein Sprachmodell auf diesem Server (${kiModell.modell}) das Foto abschreiben. Es liest auch schräg fotografierte, gewölbte und verzerrte Vorlagen, an denen die gewöhnliche Erkennung scheitert, glättet dabei aber, was es nicht kennt: Namen, Zahlen und ungewöhnliche Schreibweisen genau prüfen. Beim ersten Bild nach einer Pause lädt das Modell erst, etwa ${kiModell.ladezeit_s} Sekunden.`
+        : '') +
       ' Vor dem Übernehmen liegt der Text zum Durchsehen vor: Kopfzeilen, Seitenzahlen und Fußnoten will niemand vorlesen, und was stehen bleibt, wird vorgesprochen und nachgesprochen.',
   );
 
@@ -349,31 +383,37 @@
     </span>
     <input type="number" bind:value={umfang} min="50" max="3000" step="50" />
   </label>
-  <button class="knopf haupt" type="submit" disabled={laeuft}>
-    {erzeugung ? 'Wird erzeugt …' : 'Text erzeugen'}
-  </button>
-  {#if erzeugung}
-    <!-- Beim Laden weiß niemand, wie lange es dauert: Ein Lichtstreif wandert,
-         die Uhr daneben zählt. Danach füllt sich der Balken mit den Wörtern. -->
+  <div class="reihe">
+    <button class="knopf haupt" type="submit" disabled={laeuft}>
+      {erzeugung ? 'Wird erzeugt …' : 'Text erzeugen'}
+    </button>
+    {#if llmModell && !llmModell.geladen && !erzeugung}
+      <span class="gedaempft ladehinweis">Sprachmodell nicht geladen · Laden ≈ {llmModell.ladezeit_s} s</span>
+    {/if}
+  </div>
+  {#if erzeugung?.stand.stufe === 'laden'}
+    <!-- Erst das Laden, nach der vorhergesagten Zeit oder mit wanderndem
+         Streif; danach füllt sich der Balken mit den Wörtern. -->
+    <Ladestand
+      text={erzeugung.stand.geladen ? 'Sprachmodell beginnt' : 'Sprachmodell wird geladen'}
+      seit={erzeugung.seit}
+      erwartet={ladeErwartung}
+    />
+  {:else if erzeugung}
     <div class="erzeugung">
       <div
         class="balken"
-        class:unbestimmt={laedt}
         role="progressbar"
         aria-label="Text erzeugen"
         aria-valuemin="0"
         aria-valuemax={erzeugung.umfang}
-        aria-valuenow={laedt ? undefined : woerter}
+        aria-valuenow={woerter}
       >
-        <div style:width={laedt ? undefined : `${anteil * 100}%`}></div>
+        <div style:width={`${anteil * 100}%`}></div>
       </div>
       <p class="stand">
-        {#if laedt}
-          Sprachmodell wird geladen … <span class="gedaempft">· {sekunden} s</span>
-        {:else}
-          {woerter} / {erzeugung.umfang} Wörter
-          <span class="gedaempft">· {Math.round(anteil * 100)} %</span>
-        {/if}
+        {woerter} / {erzeugung.umfang} Wörter
+        <span class="gedaempft">· {Math.round(anteil * 100)} %</span>
       </p>
     </div>
   {/if}
@@ -388,6 +428,8 @@
   -->
   {#if entwurf.herkunft === 'erkannt'}
     <p class="gedaempft">Maschinell erkannt - bitte durchsehen.</p>
+  {:else if entwurf.herkunft === 'ki'}
+    <p class="gedaempft">Von der KI gelesen - Namen und Zahlen genau prüfen.</p>
   {/if}
   {#if entwurf.bildUrl}
     <!--
@@ -456,8 +498,50 @@
         </svg>
       </label>
     {/if}
-    {#if liest}<span class="gedaempft">Wird gelesen …</span>{/if}
+    {#if lesung && !lesung.ki}<span class="gedaempft">Wird gelesen …</span>{/if}
   </form>
+
+  {#if kannErkennen && kiModell}
+    <!--
+      Ein Schalter und kein zweiter Knopf: Er sagt, *wie* die Bilder gelesen
+      werden, die über die Felder darüber kommen - Datei, Kamera, Einfügen.
+    -->
+    <div class="reihe kizeile">
+      <button
+        class="ki"
+        type="button"
+        role="switch"
+        aria-checked={zustand.kiLesen}
+        title={zustand.kiLesen
+          ? `Fotos liest ${kiModell.modell} - auch schräge und gewölbte Vorlagen`
+          : 'Fotos liest Tesseract - genau bei geraden, flachen Vorlagen'}
+        disabled={laeuft}
+        onclick={() => setzeKiLesen(!zustand.kiLesen)}
+      >
+        <span class="knebel" aria-hidden="true"></span>
+        <!-- Ein Funke: das gängige Zeichen für eine KI-Funktion. -->
+        <svg class="funke" viewBox="0 0 24 24" aria-hidden="true">
+          <path
+            d="M12 3c.5 4.6 2.4 6.5 7 7-4.6.5-6.5 2.4-7 7-.5-4.6-2.4-6.5-7-7 4.6-.5 6.5-2.4 7-7z"
+            fill="currentColor"
+          />
+          <path d="M19 15.5c.2 1.6.9 2.3 2.5 2.5-1.6.2-2.3.9-2.5 2.5-.2-1.6-.9-2.3-2.5-2.5 1.6-.2 2.3-.9 2.5-2.5z" fill="currentColor" />
+        </svg>
+        Mit KI lesen
+      </button>
+      {#if zustand.kiLesen && !kiModell.geladen && !lesung}
+        <span class="gedaempft ladehinweis">KI-Modell nicht geladen · Laden ≈ {kiModell.ladezeit_s} s</span>
+      {/if}
+    </div>
+  {/if}
+
+  {#if lesung?.ki}
+    <Ladestand
+      text={lesung.erwartet ? 'KI-Modell wird geladen' : 'KI liest'}
+      seit={lesung.seit}
+      erwartet={lesung.erwartet}
+    />
+  {/if}
 
   <!--
     Einfügen statt Hochladen. Ein `textarea`, weil ein Feld, in das man tippen
@@ -538,26 +622,76 @@
   .erzeugung .balken > div {
     transition: width 0.4s ease;
   }
-  /* Ohne Ziel kein Füllstand: ein Streif, der hin und her wandert. */
-  .erzeugung .balken.unbestimmt > div {
-    width: 35%;
-    border-radius: inherit;
-    animation: wandert 1.6s ease-in-out infinite alternate;
+  /* Eine Vorhersage neben dem Knopf, kein Absatz: klein und in einer Zeile. */
+  .ladehinweis {
+    font-size: 0.85rem;
+    font-variant-numeric: tabular-nums;
   }
-  @keyframes wandert {
-    from {
-      transform: translateX(-10%);
-    }
-    to {
-      transform: translateX(195%);
-    }
+  /* „Mit KI lesen": dieselbe Wippe wie „Zufällige Reihenfolge" beim Aufnehmen,
+     leise, bis sie an ist - dann in der Akzentfarbe, mit Funke. */
+  .kizeile {
+    margin-top: 0.6rem;
   }
-  @media (prefers-reduced-motion: reduce) {
-    .erzeugung .balken.unbestimmt > div {
-      animation: none;
-      width: 100%;
-      opacity: 0.35;
-    }
+  .ki {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    min-height: 2.75rem;
+    padding: 0 0.5rem 0 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    font-size: 0.9rem;
+    color: var(--gedaempft);
+    cursor: pointer;
+  }
+  .ki:disabled {
+    opacity: 0.5;
+    cursor: default;
+  }
+  .knebel {
+    position: relative;
+    flex: none;
+    width: 2.4rem;
+    height: 1.35rem;
+    border-radius: 999px;
+    background: var(--rand);
+    transition: background 0.15s;
+  }
+  .knebel::after {
+    content: '';
+    position: absolute;
+    top: 0.15rem;
+    left: 0.15rem;
+    width: 1.05rem;
+    height: 1.05rem;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform 0.15s;
+  }
+  .funke {
+    width: 1.05rem;
+    height: 1.05rem;
+    margin-right: -0.15rem;
+    opacity: 0.6;
+    transition: opacity 0.15s;
+  }
+  .ki[aria-checked='true'] {
+    color: var(--akzent);
+    font-weight: 600;
+  }
+  .ki[aria-checked='true'] .knebel {
+    background: var(--akzent);
+  }
+  .ki[aria-checked='true'] .knebel::after {
+    transform: translateX(1.05rem);
+  }
+  .ki[aria-checked='true'] .funke {
+    opacity: 1;
+  }
+  .ki:focus-visible {
+    outline: 2px solid var(--akzent);
+    outline-offset: 2px;
   }
   .stand {
     margin: 0.35rem 0 0;

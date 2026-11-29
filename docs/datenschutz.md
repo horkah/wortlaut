@@ -25,6 +25,9 @@ Voreingestellt: nichts. Drei Schalter können das ändern:
 - `WORTLAUT_LLM_PROVIDER` schickt **Thema und Altersspanne** an einen
   LLM-Anbieter, um Vorlesetexte zu erzeugen - keine Stimm- und keine
   Personendaten. Voreingestellt ist ein lokales Ollama.
+- `WORTLAUT_OCR_BASE_URL` bestimmt, wohin **Mit KI lesen** ein Foto schickt.
+  Voreingestellt ist das lokale Ollama im Netz `intern`; zeigt die Adresse
+  auf einen fremden Server, verlassen fotografierte Vorlagen das Haus.
 - `WORTLAUT_ASR=remote` (App „schreiben") schickt **Stimmaufnahmen** an einen
   Dritten. Wer das einschaltet, verarbeitet Gesundheitsdaten außer Haus und
   braucht Rechtsgrundlage und Auftragsverarbeitungsvertrag.
@@ -38,6 +41,10 @@ abgelegt: Starlette und pytesseract schreiben es zwar kurz nach `/tmp`, nach
 der Antwort ist davon nichts mehr da - geprüft unter- und oberhalb der
 Auslagerungsgrenze. Im Erkennungsweg steht kein Netzaufruf. Dieselbe Zusage
 steht in der Oberfläche über dem Auswahlfeld, wo jemand zögert.
+
+**Mit KI lesen** geht das Bild an Ollama (`wortlaut/text/ki_lesen.py`), im
+Containernetz `intern`, das von außen nicht erreichbar ist. Ollama legt
+Anfragen nicht ab; das Bild liegt nur für die Dauer der Anfrage im Speicher.
 
 ## Datensparsamkeit im Ablauf
 

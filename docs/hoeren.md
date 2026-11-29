@@ -405,12 +405,31 @@ regelmäßig anderssprachiges Material aufnimmt, legt ein zweites Profil an.
 **Die Grenze: schräg fotografiert.** Bis etwa zwei Grad trägt Tesseracts
 Zeilenausrichtung, ab vier bricht es ein, und eine Drehprobe rät bei kleinen
 Winkeln. Ein schräg fotografiertes Plakat ist ein Trapez, das keine Drehung
-gerade macht. Die Oberfläche rät deshalb, parallel zu halten, und zeigt die
+gerade macht. Dafür gibt es **Mit KI lesen**; ohne sie zeigt die Oberfläche die
 Vorlage im Prüfschritt neben dem Text: Safari bietet dort Live Text an -
 auswählen, kopieren, einfügen.
 
+**Mit KI lesen.** Ein Schalter unter dem Auswahlfeld lässt Bilder statt von
+Tesseract von einem Sprachmodell abschreiben, das Bilder versteht
+(`WORTLAUT_OCR_MODEL`, Vorgabe `gemma4:e2b`, über das lokale Ollama;
+`wortlaut/text/ki_lesen.py`). Es liest, woran Tesseract scheitert - schräg,
+im Trapez, gewölbt, Schreibschrift -, glättet aber, was es nicht kennt: aus
+„MICHALE" wird „MICHAEL", eine Ziffer fällt weg, eine Zeile fehlt ohne Hinweis
+(`packages/wortlaut/tests/ocr_fotos/BEFUND.md`). Deshalb ist der Schalter aus,
+bis jemand ihn einschaltet; der Browser merkt sich die Wahl. Der Prüfschritt
+sagt bei solchem Text `Von der KI gelesen`, `herkunft` ist `ki`. PDFs liest
+weiterhin Tesseract.
+
+Das erste Bild nach einer Pause lädt das Modell erst in die Karte. Wie lange
+das dauert, sagt die Oberfläche vorher (`KI-Modell nicht geladen · Laden ≈ …`)
+und währenddessen mit einem Balken, der sich nach der Uhr füllt
+(`lib/Ladestand.svelte`). Die Vorhersage ist die zuletzt gemessene Ladezeit,
+ohne Messung 40 s (`wortlaut/text/ollama.py`). Dasselbe gilt für **Text
+erzeugen**, solange das Sprachmodell hinter Ollama liegt.
+
 Ohne Tesseract fehlt der Weg, und `GET /api/sources/erkennung` sagt es, bevor
-jemand ein Bild wählt.
+jemand ein Bild wählt. Kennt Ollama das Lesemodell nicht, fehlt nur der
+Schalter.
 
 ### Eine PIN davor
 
@@ -589,10 +608,11 @@ Daten - hinter dem Zugang eines Sprechers, der zugleich sagt, welcher:
 
 ```
 POST   /api/sources/llm                     { thema, altersspanne, umfang } - Strom: laden, Wörter, Quelle
+GET    /api/sources/llm/zustand             ob das Sprachmodell geladen ist, Ladezeit
 POST   /api/sources/upload                  multipart: datei
-POST   /api/sources/erkennen                multipart: datei - liest, legt nichts an
+POST   /api/sources/erkennen                multipart: datei, ki - liest, legt nichts an
 POST   /api/sources/text                    { text, titel, herkunft }
-GET    /api/sources/erkennung               ob Bilder gelesen werden können
+GET    /api/sources/erkennung               ob Bilder gelesen werden können, ob mit KI
 GET    /api/sources
 GET    /api/sources/{id}/text               Klartext, eine Einheit je Absatz
 PATCH  /api/sources/{id}                    { aktiv }

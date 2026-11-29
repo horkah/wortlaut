@@ -10,11 +10,15 @@ export { gehZu } from '$ui/route';
 export { ladeZugang, lage } from '$ui/lage.svelte';
 
 const ZUFALL_SCHLUESSEL = 'wortlaut.zufall';
+const KI_LESEN_SCHLUESSEL = 'wortlaut.ki-lesen';
 
 export const zustand = $state({
   // Gestreut statt der Reihe nach vorsprechen. Aus, solange nichts anderes
   // dasteht: Der Text der Reihe nach ist der erwartete Fall.
   zufall: localStorage.getItem(ZUFALL_SCHLUESSEL) === 'true',
+  // Fotos mit KI lesen statt mit Tesseract. Aus, solange nichts anderes
+  // dasteht: Tesseract ist genauer, wo es überhaupt liest.
+  kiLesen: localStorage.getItem(KI_LESEN_SCHLUESSEL) === 'true',
 });
 
 /**
@@ -33,4 +37,9 @@ export function sprecherAusRoute(route: string): string {
 export function setzeZufall(an: boolean): void {
   zustand.zufall = an;
   localStorage.setItem(ZUFALL_SCHLUESSEL, String(an));
+}
+
+export function setzeKiLesen(an: boolean): void {
+  zustand.kiLesen = an;
+  localStorage.setItem(KI_LESEN_SCHLUESSEL, String(an));
 }
