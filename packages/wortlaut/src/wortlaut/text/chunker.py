@@ -94,6 +94,11 @@ def schneide(text: str, sprache: str = sprachen.VORGABE) -> list[Einheit]:
     ]
 
 
+def saetze(text: str, sprache: str = sprachen.VORGABE) -> list[str]:
+    """Die Sätze eines Texts, ohne sie auf Sprechdauer zu bringen."""
+    return _saetze(text.strip(), mass(sprache))
+
+
 def _saetze(absatz: str, m: Sprachmass) -> list[str]:
     """Trennt an Satzgrenzen und klebt an Abkürzungen wieder zusammen."""
     teile = _SATZENDE.split(absatz)

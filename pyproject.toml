@@ -17,6 +17,7 @@ dependencies = [
     "anthropic>=0.40",          # Textquelle „LLM"
     "pypdf>=5.0",               # einziges Textformat ohne Standardbibliothek
     "httpx>=0.27",              # „schreiben": Postausgang und entfernte ASR
+    "wordfreq>=3.1",            # wie geläufig ein Wort ist (`text/wortschatz.py`)
 ]
 
 # faster-whisper zieht CTranslate2 und Modelldateien nach und wird im Betrieb

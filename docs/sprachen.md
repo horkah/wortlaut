@@ -39,6 +39,7 @@ languages**, their labels and the default: `wortlaut/sprachen.py`
 | Evaluation and dictation use the speaker's language | `hoeren/services/auswertung.py`, `schreiben/backend/deps.py` |
 | The chunker has a per-language measure: characters per second and the abbreviations whose full stop is no sentence end | `wortlaut/text/chunker.py` (`MASSE`) |
 | The LLM instruction names the language it must write in | `wortlaut/text/llm.py` |
+| Texts with word constraints need a syllable counter, function words, inflectional endings and a frequency list per language; German is worked out, English is approximate | `wortlaut/text/silben.py`, `wortschatz.py`, `uebungstext.py` |
 | OCR reads with the profile's dictionary | `wortlaut/text/ocr.py` |
 | Probe sentences exist per language | `apps/hoeren/backend/api/prompts.py`, `packages/ui/Audio.svelte` |
 | Server and browser voices are filtered by the profile language; without one the browser sets none | `wortlaut/vorlesen.py`, `packages/ui/speak.ts` |

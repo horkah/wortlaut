@@ -1,14 +1,16 @@
 """Textquelle „LLM": Thema und Altersspanne → Vorlesetext.
 
-Je Anbieter eine Funktion in `_ANBIETER`, die den Text in Stücken liefert; der
-Rest sieht nur `stroeme_text()` oder `erzeuge_text()`.
-Den Server verlassen nur Thema und Altersspanne, nie Stimm- oder
-Personendaten; ohne `WORTLAUT_LLM_PROVIDER` ist die Quelle aus.
+Je Anbieter eine Funktion in `_ANBIETER`, die eine Antwort in Stücken liefert.
+`stroeme_text()` und `erzeuge_text()` schreiben damit einen freien Text;
+Texte nach Vorgabe - Wortschatz, Silben, Übungswörter - schreibt
+`uebungstext.py` über dieselbe `verbindung()`.
+Den Server verlassen nur Thema, Altersspanne und diese Vorgaben, nie Stimm-
+oder Personendaten; ohne `WORTLAUT_LLM_PROVIDER` ist die Quelle aus.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 
 from .. import sprachen
@@ -36,6 +38,26 @@ class Auftrag:
     sprache: str = sprachen.VORGABE
 
 
+# Anweisung, Frage, höchstens so viele Token → die Antwort in Stücken.
+Frage = Callable[[str, str, int], Iterator[str]]
+
+
+def verbindung(*, anbieter: str, api_schluessel: str, modell: str, basis_url: str = "") -> Frage:
+    """Der Weg zum Sprachmodell, als Funktion zum Fragen.
+
+    Wirft `ValueError` bei fehlender oder unbekannter Einstellung sofort, nicht
+    erst bei der ersten Frage - so lässt sich das vorab als Fehler beantworten.
+    Fehler unterwegs kommen beim Durchlaufen der Antwort, ebenfalls als
+    `ValueError`. Ob ein Schlüssel nötig ist, entscheidet der Anbieter selbst:
+    „anthropic" verlangt einen, „openai" (Ollama & Verwandte) kommt lokal ohne aus.
+    """
+    if not anbieter:
+        raise ValueError("Keine Textquelle konfiguriert (WORTLAUT_LLM_PROVIDER ist leer).")
+    if anbieter not in _ANBIETER:
+        raise ValueError(f"Unbekannter LLM-Anbieter: {anbieter!r}")
+    return _ANBIETER[anbieter](api_schluessel=api_schluessel, modell=modell, basis_url=basis_url)
+
+
 def stroeme_text(
     auftrag: Auftrag,
     *,
@@ -46,18 +68,14 @@ def stroeme_text(
 ) -> Iterator[str]:
     """Der Vorlesetext in Stücken, so wie das Modell ihn schreibt.
 
-    Wirft `ValueError` bei fehlendem oder unbekanntem Anbieter sofort beim
-    Aufruf, nicht erst beim ersten Stück - so lässt sich das vorab als Fehler
-    beantworten. Fehler unterwegs kommen beim Durchlaufen, ebenfalls als
-    `ValueError`. Ob ein Schlüssel nötig ist, entscheidet der Anbieter selbst:
-    „anthropic" verlangt einen, „openai" (Ollama & Verwandte) kommt lokal ohne aus.
+    Fehler wie bei `verbindung()`.
     """
-    if not anbieter:
-        raise ValueError("Keine Textquelle konfiguriert (WORTLAUT_LLM_PROVIDER ist leer).")
-    if anbieter not in _ANBIETER:
-        raise ValueError(f"Unbekannter LLM-Anbieter: {anbieter!r}")
-    return _ANBIETER[anbieter](
-        auftrag, api_schluessel=api_schluessel, modell=modell, basis_url=basis_url
+    frage = verbindung(
+        anbieter=anbieter, api_schluessel=api_schluessel, modell=modell, basis_url=basis_url
+    )
+    # Ollama deckelt sonst früh; großzügig am Umfang bemessen.
+    return frage(
+        systemanweisung(auftrag.sprache), _nutzeranweisung(auftrag), max(512, auftrag.umfang * 4)
     )
 
 
@@ -89,22 +107,29 @@ def _nutzeranweisung(auftrag: Auftrag) -> str:
     )
 
 
-def _openai(
-    auftrag: Auftrag, *, api_schluessel: str, modell: str, basis_url: str
-) -> Iterator[str]:
+def _openai(*, api_schluessel: str, modell: str, basis_url: str) -> Frage:
     """Jeder Anbieter mit OpenAI-kompatibler Schnittstelle - dieselbe Funktion
     für Ollama (lokal), Groq, Gemini oder Mistral; sie unterscheiden sich nur
     in `basis_url` und (außer Ollama) im Schlüssel.
     """
-    # Geprüft wird hier, der Strom läuft daneben: Ein Generator meldete den
-    # Mangel erst beim ersten Stück.
     if not basis_url:
         raise ValueError("WORTLAUT_LLM_BASE_URL fehlt (z. B. http://ollama:11434/v1).")
-    return _openai_stuecke(auftrag, api_schluessel=api_schluessel, modell=modell, basis_url=basis_url)
+
+    def frage(anweisung: str, nutzer: str, max_token: int) -> Iterator[str]:
+        return _openai_stuecke(
+            anweisung,
+            nutzer,
+            max_token,
+            api_schluessel=api_schluessel,
+            modell=modell,
+            basis_url=basis_url,
+        )
+
+    return frage
 
 
 def _openai_stuecke(
-    auftrag: Auftrag, *, api_schluessel: str, modell: str, basis_url: str
+    anweisung: str, nutzer: str, max_token: int, *, api_schluessel: str, modell: str, basis_url: str
 ) -> Iterator[str]:
     import httpx
 
@@ -113,11 +138,10 @@ def _openai_stuecke(
     rumpf = {
         "model": modell,
         "messages": [
-            {"role": "system", "content": systemanweisung(auftrag.sprache)},
-            {"role": "user", "content": _nutzeranweisung(auftrag)},
+            {"role": "system", "content": anweisung},
+            {"role": "user", "content": nutzer},
         ],
-        # Ollama deckelt sonst früh; großzügig am Umfang bemessen.
-        "max_tokens": max(512, auftrag.umfang * 4),
+        "max_tokens": max_token,
         # Denkende Modelle wie gemma4 verbrauchen sonst einen wechselnd großen
         # Teil von `max_tokens` fürs Nachdenken, und der Text bricht ab.
         "reasoning_effort": "none",
@@ -181,16 +205,20 @@ def _openai_lies(antwort) -> Iterator[str]:
         raise ValueError("Das Sprachmodell hat keinen Text geschrieben.")
 
 
-def _anthropic(
-    auftrag: Auftrag, *, api_schluessel: str, modell: str, basis_url: str = ""
-) -> Iterator[str]:
+def _anthropic(*, api_schluessel: str, modell: str, basis_url: str = "") -> Frage:
     # `basis_url` ungenutzt - alle Adapter teilen eine Signatur.
     if not api_schluessel:
         raise ValueError("WORTLAUT_LLM_API_KEY fehlt.")
-    return _anthropic_stuecke(auftrag, api_schluessel=api_schluessel, modell=modell)
+
+    def frage(anweisung: str, nutzer: str, max_token: int) -> Iterator[str]:
+        return _anthropic_stuecke(anweisung, nutzer, api_schluessel=api_schluessel, modell=modell)
+
+    return frage
 
 
-def _anthropic_stuecke(auftrag: Auftrag, *, api_schluessel: str, modell: str) -> Iterator[str]:
+def _anthropic_stuecke(
+    anweisung: str, nutzer: str, *, api_schluessel: str, modell: str
+) -> Iterator[str]:
     import anthropic
 
     klient = anthropic.Anthropic(api_key=api_schluessel)
@@ -198,12 +226,13 @@ def _anthropic_stuecke(auftrag: Auftrag, *, api_schluessel: str, modell: str) ->
         model=modell,
         # Großzügig bemessen: bei aktuellen Modellen zählt auch das Nachdenken
         # gegen dieses Budget, und ein abgeschnittener Text wäre unbrauchbar.
+        # Deshalb gilt hier nicht das `max_token` der Frage.
         max_tokens=8000,
-        system=systemanweisung(auftrag.sprache),
+        system=anweisung,
         # Niedriger Aufwand genügt: Text schreiben ist keine Denksportaufgabe,
         # und die Antwort soll schnell da sein.
         output_config={"effort": "low"},
-        messages=[{"role": "user", "content": _nutzeranweisung(auftrag)}],
+        messages=[{"role": "user", "content": nutzer}],
     ) as strom:
         # Absätze zwischen Textblöcken wie beim Zusammensetzen ohne Strom.
         erster_block = True

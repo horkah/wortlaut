@@ -85,6 +85,11 @@ und ein Schlüssel hinterlegt ist):
 2. Erwartet: nach kurzer Wartezeit erscheint die Quelle wie bei (a). Ohne
    gesetzten Anbieter erscheint stattdessen eine Fehlermeldung - das ist
    der erwartete Zustand „Keine Textquelle konfiguriert“, kein Bug.
+3. **Wörter und Silben** aufklappen: Wortschatz „einfach“, drei Übungswörter,
+   Median 2, max. 3 Silben. Umfang 100, **Text erzeugen**.
+4. Erwartet: nach dem Zählen der Wörter „Sätze nachbessern“, danach ein
+   Bericht mit Median, längstem Wort und der Häufigkeit jedes Übungsworts.
+   Nach dem Neuladen stehen die Vorgaben noch da.
 
 ## 3. Aufnehmen
 

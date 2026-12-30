@@ -57,7 +57,7 @@ const UEBERALL: Record<string, Stelle> = {
  */
 const JE_APP: Record<AppSchluessel, Record<string, Stelle>> = {
   hoeren: {
-    '/quelle': ['hoeren.md', 'hilfe-textquelle'],
+    '/quelle': ['texterzeugung.md', 'hilfe-textquelle'],
     '/aufnahme': ['hoeren.md', 'hilfe-aufnehmen'],
     '/fortschritt': ['hoeren.md', 'hilfe-fortschritt'],
     [EDITIEREN_ROUTE]: ['hoeren.md', 'hilfe-editieren'],

@@ -125,14 +125,37 @@ export type Modellzustand = { modell: string; geladen: boolean; ladezeit_s: numb
 /** Ob das Sprachmodell für „Text erzeugen" geladen ist - `null` bei einem Dienst. */
 export const llmZustand = () => anfrage<Modellzustand | null>('/sources/llm/zustand');
 
+/** Was der Text an seinen Wörtern einhalten soll; `null` und `frei` verlangen nichts. */
+export type Vorgaben = {
+  wortschatz: 'frei' | 'alltag' | 'einfach' | 'sehr_einfach';
+  uebungswoerter: string[];
+  silben_median: number | null;
+  silben_max: number | null;
+};
+
+export type Auftrag = { thema: string; altersspanne: string; umfang: number } & Vorgaben;
+
+/** Was der fertige Text davon einhält (`wortlaut/text/uebungstext.py`, `Bericht`). */
+export type Bericht = {
+  saetze: number;
+  woerter: number;
+  silben_median: number | null;
+  silben_max: number;
+  zu_lang: string[];
+  selten: string[];
+  uebungswoerter: Record<string, number>;
+  saetze_mit_uebungswort: number;
+};
+
 /**
- * Wie weit das Sprachmodell ist: noch beim Laden oder schon beim Schreiben.
- * Beim Laden sagt ein lokales Modell, ob es schon geladen war und was das
- * Laden dauert.
+ * Wie weit das Sprachmodell ist: beim Laden, beim Schreiben oder - nur bei
+ * Vorgaben - beim Nachbessern einzelner Sätze. Beim Laden sagt ein lokales
+ * Modell, ob es schon geladen war und was das Laden dauert.
  */
 export type Erzeugung =
   | { stufe: 'laden'; geladen?: boolean; ladezeit_s?: number }
-  | { stufe: 'schreiben'; woerter: number };
+  | { stufe: 'schreiben'; woerter: number }
+  | { stufe: 'nachbessern'; runde: number; runden: number; offen: number };
 
 /**
  * Text erzeugen lassen und als Quelle anlegen; `melde` hört jeden
@@ -142,9 +165,9 @@ export type Erzeugung =
  * Zugang im Kopf hinaus, und das kann `EventSource` nicht.
  */
 export async function quelleAusLLM(
-  auftrag: { thema: string; altersspanne: string; umfang: number },
+  auftrag: Auftrag,
   melde: (stand: Erzeugung) => void,
-): Promise<Quelle> {
+): Promise<{ quelle: Quelle; bericht?: Bericht }> {
   const antwort = await hole('/sources/llm', alsJson(auftrag));
   const leser = antwort.body!.pipeThrough(new TextDecoderStream()).getReader();
   let puffer = '';
@@ -159,7 +182,7 @@ export async function quelleAusLLM(
       if (!block.startsWith('data:')) continue;
       const daten = JSON.parse(block.slice('data:'.length));
       if ('fehler' in daten) throw new ApiFehler(400, daten.fehler);
-      if ('quelle' in daten) return daten.quelle as Quelle;
+      if ('quelle' in daten) return daten as { quelle: Quelle; bericht?: Bericht };
       melde(daten as Erzeugung);
     }
   }

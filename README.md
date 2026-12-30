@@ -117,6 +117,7 @@ make release JOB=job_01J8…                        # freigeben - „schreiben" 
 |---|---|
 | [Der Entwurf](docs/architektur.md) | Grundentscheidungen, Aufbau, Nahtstellen, Technik |
 | [App „hören"](docs/hoeren.md) | Sammeln, Zugänge, Aufsicht, Zuschnitt, Messwerte der Auswertung |
+| [Texte erzeugen](docs/texterzeugung.md) | Anleitung mit Beispielen: Thema, Wortschatz, Übungswörter, Silben |
 | [App „lernen"](docs/lernen.md) | Kreuzvalidierung, Aufträge, Auswertung, Modelltafel, Freigabe |
 | [Das Trainingsverfahren](docs/trainingsverfahren.md) | die Rechnung in Pseudocode und ihre Bausteine |
 | [App „schreiben"](docs/schreiben.md) | Diktieren, Abschnitte, Postausgang |

@@ -15,9 +15,10 @@ daraus machen. Die Grundentscheidungen stehen in
    Profil - Vorlagen, Aufnahmen, Training, Bewertung, Diktat - und lässt sich
    nicht wechseln ([Andere Sprachen](sprachen.md)). Dazu einen Zugang
    ausgeben; daraus wird ein Link, und der ist alles, was die Person braucht.
-2. <a id="hilfe-textquelle"></a>**Textquelle wählen.** Ein Thema mit Altersspanne, aus dem ein LLM Text
-   erzeugt; ein hochgeladener Text; oder ein Foto, das erkannt und geprüft wird.
-   Herkunft und Parameter werden gespeichert.
+2. **Textquelle wählen.** Ein Thema mit Altersspanne, aus dem ein LLM Text
+   erzeugt, auf Wunsch mit begrenztem Wortschatz, Übungswörtern und Silbenzahl
+   ([Texte erzeugen](texterzeugung.md)); ein hochgeladener Text; oder ein Foto,
+   das erkannt und geprüft wird. Herkunft und Parameter werden gespeichert.
 3. **Schneiden.** `chunker.py` zerlegt den Text in Einheiten von grob 3–12
    Sekunden geschätzter Sprechdauer, an Satz- und Teilsatzgrenzen.
 4. <a id="hilfe-aufnehmen"></a>**Aufnehmen.** Eine Einheit groß, davor und dahinter je eine blass.
@@ -621,7 +622,9 @@ DELETE /api/speakers/{id}/zugang            Zugang zurückziehen
 Daten - hinter dem Zugang eines Sprechers, der zugleich sagt, welcher:
 
 ```
-POST   /api/sources/llm                     { thema, altersspanne, umfang } - Strom: laden, Wörter, Quelle
+POST   /api/sources/llm                     { thema, altersspanne, umfang, wortschatz, uebungswoerter,
+                                              silben_median, silben_max } - Strom: laden, Wörter,
+                                              Nachbessern, Quelle mit Bericht
 GET    /api/sources/llm/zustand             ob das Sprachmodell geladen ist, Ladezeit
 POST   /api/sources/upload                  multipart: datei
 POST   /api/sources/erkennen                multipart: datei, ki - liest, legt nichts an

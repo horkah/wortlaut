@@ -22,9 +22,11 @@ Voraussetzung für eine Löschung, die sich nachweisen lässt.
 
 Voreingestellt: nichts. Drei Schalter können das ändern:
 
-- `WORTLAUT_LLM_PROVIDER` schickt **Thema und Altersspanne** an einen
-  LLM-Anbieter, um Vorlesetexte zu erzeugen - keine Stimm- und keine
-  Personendaten. Voreingestellt ist ein lokales Ollama.
+- `WORTLAUT_LLM_PROVIDER` schickt **Thema, Altersspanne und die Vorgaben an
+  die Wörter** (Wortschatz, Übungswörter, Silben) an einen LLM-Anbieter, um
+  Vorlesetexte zu erzeugen - keine Stimmdaten. Wer Namen oder Persönliches ins
+  Thema oder in die Übungswörter schreibt, schickt es mit. Voreingestellt ist
+  ein lokales Ollama.
 - `WORTLAUT_OCR_BASE_URL` bestimmt, wohin **Mit KI lesen** ein Foto schickt.
   Voreingestellt ist das lokale Ollama im Netz `intern`; zeigt die Adresse
   auf einen fremden Server, verlassen fotografierte Vorlagen das Haus.

@@ -18,12 +18,16 @@
     quelleUmstellen,
     quellen,
     textErkennen,
+    type Bericht,
     type Erzeugung,
     type Modellzustand,
     type Quelle,
   } from '../lib/api';
   import Ladestand from '../lib/Ladestand.svelte';
-  import { gehZu, setzeKiLesen, zustand } from '../lib/zustand.svelte';
+  import Textbericht from '../lib/Textbericht.svelte';
+  import Wortvorgaben from '../lib/Wortvorgaben.svelte';
+  import { ladeVorgaben, merkeVorgaben } from '../lib/vorgaben';
+  import { gehZu, lage, setzeKiLesen, zustand } from '../lib/zustand.svelte';
 
   let liste = $state<Quelle[]>([]);
   let fehler = $state('');
@@ -43,6 +47,8 @@
   let thema = $state('');
   let altersspanne = $state('Erwachsene');
   let umfang = $state(300);
+  const vorgaben = $state(ladeVorgaben(lage.sprecher ?? ''));
+  let bericht = $state<Bericht | null>(null);
 
   /**
    * Wie weit das Sprachmodell ist, solange es an einem Text sitzt; `null`
@@ -160,13 +166,16 @@
 
   const ausLLM = (ereignis: SubmitEvent) => {
     ereignis.preventDefault();
-    const auftrag = { thema, altersspanne, umfang };
+    merkeVorgaben(lage.sprecher ?? '', vorgaben);
+    const auftrag = { thema, altersspanne, umfang, ...$state.snapshot(vorgaben) };
+    bericht = null;
     erzeugung = { stand: { stufe: 'laden' }, umfang, seit: Date.now() };
     fuehreAus(async () => {
       try {
-        await quelleAusLLM(auftrag, (stand) => {
+        const fertig = await quelleAusLLM(auftrag, (stand) => {
           if (erzeugung) erzeugung.stand = stand;
         });
+        bericht = fertig.bericht ?? null;
       } finally {
         erzeugung = null;
         frageLlm();
@@ -354,7 +363,7 @@
 </script>
 
 <h2
-  use:erklaert={'Ein Sprachmodell schreibt zum Thema einen Vorlesetext in geläufigen Wörtern und kurzen Sätzen. Er wird ohne Durchsicht in Einheiten geschnitten und hinten an die Aufnahmen gehängt. An das Sprachmodell gehen nur Thema, Altersspanne und Umfang, nie Stimme oder Aufnahmen. Das Erzeugen dauert je nach Umfang bis zu einigen Minuten, beim ersten Mal länger, weil das Modell erst geladen wird. Gefällt der Text nicht, unten unter „Vorhandene Quellen“ ansehen und löschen, dann mit genauerem Thema neu erzeugen.'}
+  use:erklaert={'Ein Sprachmodell schreibt zum Thema einen Vorlesetext in geläufigen Wörtern und kurzen Sätzen. Er wird ohne Durchsicht in Einheiten geschnitten und hinten an die Aufnahmen gehängt. An das Sprachmodell gehen nur die Angaben aus diesem Formular, nie Stimme oder Aufnahmen. Das Erzeugen dauert je nach Umfang bis zu einigen Minuten, beim ersten Mal länger, weil das Modell erst geladen wird. Gefällt der Text nicht, unten unter „Vorhandene Quellen“ ansehen und löschen, dann mit genauerem Thema neu erzeugen. Eine Anleitung mit Beispielen öffnet „Hilfe“ oben rechts.'}
 >
   Thema (Text vom Sprachmodell)
 </h2>
@@ -369,7 +378,7 @@
   </label>
   <label>
     <span
-      use:erklaert={'Bestimmt Wortwahl und Satzbau. Eine junge Zielgruppe wie „8-12“ gibt einfachere Wörter und kürzere Sätze - auch für Erwachsene, denen das Lesen schwerfällt. Freier Text, etwa „Senioren“ oder „Jugendliche“.'}
+      use:erklaert={'Bestimmt den Ton des Texts. Freier Text, etwa „8-12“, „Jugendliche“ oder „Senioren“. Brauchen Erwachsene einfache Wörter, besser hier „Erwachsene“ lassen und unter „Wörter und Silben“ den Wortschatz begrenzen, sonst klingt es nach Kinderbuch.'}
     >
       Altersspanne der Zielgruppe
     </span>
@@ -383,6 +392,7 @@
     </span>
     <input type="number" bind:value={umfang} min="50" max="3000" step="50" />
   </label>
+  <Wortvorgaben {vorgaben} />
   <div class="reihe">
     <button class="knopf haupt" type="submit" disabled={laeuft}>
       {erzeugung ? 'Wird erzeugt …' : 'Text erzeugen'}
@@ -398,6 +408,11 @@
       text={erzeugung.stand.geladen ? 'Sprachmodell beginnt' : 'Sprachmodell wird geladen'}
       seit={erzeugung.seit}
       erwartet={ladeErwartung}
+    />
+  {:else if erzeugung?.stand.stufe === 'nachbessern'}
+    <Ladestand
+      text={`Sätze nachbessern · Runde ${erzeugung.stand.runde} von höchstens ${erzeugung.stand.runden} · noch ${erzeugung.stand.offen}`}
+      seit={erzeugung.seit}
     />
   {:else if erzeugung}
     <div class="erzeugung">
@@ -417,6 +432,7 @@
       </p>
     </div>
   {/if}
+  {#if bericht}<Textbericht {bericht} />{/if}
 </form>
 
 <h2 use:erklaert={erklaerungEigenerText}>Eigener Text</h2>

@@ -142,7 +142,7 @@ wortlaut/
 │   │   ├── fehlerlog.py           # das Fehlerprotokoll der letzten Tage
 │   │   ├── einstellungen.py       # was alle Apps gleich aus der Umgebung lesen
 │   │   ├── db.py, ids.py, storage.py, sicherung.py, systemlage.py, web.py
-│   │   ├── text/                  # llm, upload, ocr, chunker
+│   │   ├── text/                  # llm, uebungstext, wortschatz, silben, upload, ocr, chunker
 │   │   └── whisper/               # local (faster-whisper), remote
 │   │
 │   └── ui/                        # geteilte Svelte-Komponenten

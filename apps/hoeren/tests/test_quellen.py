@@ -328,6 +328,46 @@ class TestLLM:
         assert klient.get("/api/sources/llm/zustand").json()["ladezeit_s"] == 33
 
 
+    def test_mit_vorgaben_wird_nachgebessert_und_berichtet(
+        self, klient: TestClient, sprecher: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from apps.hoeren.backend.api import sources
+
+        def frage(anweisung: str, nutzer: str, max_token: int):
+            if "Schreibe jeden neu" in nutzer:
+                wortlaut = "Der Apfel ist rot."
+            else:
+                wortlaut = "Die Sonne scheint heute."
+            yield from (f"{n}. {wortlaut}\n" for n in range(1, 9))
+
+        monkeypatch.setattr(sources.llm, "verbindung", lambda **_: frage)
+
+        antwort = klient.post(
+            f"/api/sources/llm?sprecher={sprecher}",
+            json={
+                "thema": "Obst",
+                "umfang": 50,
+                "wortschatz": "einfach",
+                "uebungswoerter": [" Apfel ", "Apfel"],
+                "silben_max": 3,
+            },
+        )
+
+        ereignisse = lies_ereignisse(antwort.text)
+        assert any(e.get("stufe") == "nachbessern" for e in ereignisse)
+        bericht = ereignisse[-1]["bericht"]
+        assert bericht["uebungswoerter"] == {"Apfel": bericht["saetze"]}
+        assert ereignisse[-1]["quelle"]["art"] == "llm"
+
+    def test_unmoegliche_vorgaben_sind_ein_400(self, klient: TestClient, sprecher: str) -> None:
+        antwort = klient.post(
+            f"/api/sources/llm?sprecher={sprecher}",
+            json={"thema": "Obst", "silben_median": 3, "silben_max": 2},
+        )
+        assert antwort.status_code == 400
+        assert "Median" in antwort.json()["detail"]
+
+
 def lies_ereignisse(rumpf: str) -> list[dict]:
     """Die `data:`-Zeilen eines Server-Sent-Events-Stroms, ausgepackt."""
     return [

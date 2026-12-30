@@ -1,0 +1,66 @@
+# Leichte Wörter, die selten geschrieben werden: „Gabel" kennt jedes Kind, in
+# Zeitungen und Büchern steht sie kaum. Sie gelten in jeder Stufe des
+# Wortschatzes als geläufig (`wortschatz.py`), auch gebeugt und als Teil einer
+# Zusammensetzung. Grundformen, durch Leerraum getrennt; die Liste darf wachsen.
+
+# Essen und Trinken
+Apfel Banane Birne Kirsche Erdbeere Himbeere Traube Pflaume Orange Zitrone Melone Nuss Beere
+Tomate Gurke Karotte Möhre Kartoffel Zwiebel Salat Erbse Bohne Kohl Paprika Pilz Gemüse Obst Spinat
+Brot Brötchen Butter Käse Wurst Schinken Ei Milch Joghurt Quark Sahne Honig Marmelade Müsli
+Suppe Nudel Reis Soße Pfanne Pizza Pommes Fleisch Fisch Braten Schnitzel Eintopf Brei
+Kuchen Torte Keks Schokolade Eis Bonbon Pudding Zucker Salz Pfeffer Gewürz Mehl Öl Senf
+Wasser Saft Tee Kaffee Kakao Limonade Bier Wein Frühstück Mittagessen Abendessen lecker
+
+# Küche und Haushalt
+Gabel Löffel Messer Teller Tasse Becher Glas Schüssel Topf Kanne Flasche Dose Tüte Korb Deckel
+Herd Ofen Kühlschrank Spüle Lappen Schwamm Besen Eimer Müll Staubsauger Wäsche Waschmaschine
+Bügeleisen Schere Nadel Faden Kerze Streichholz Lampe Birne Stecker Schalter Schlüssel
+
+# Wohnen
+Haus Wohnung Zimmer Küche Bad Keller Dach Treppe Tür Fenster Wand Boden Decke Balkon Garage
+Tisch Stuhl Sessel Sofa Bett Schrank Regal Schublade Spiegel Teppich Vorhang Kissen Bild Uhr Wecker
+
+# Körper und Pflege
+Kopf Haar Gesicht Stirn Auge Ohr Nase Mund Lippe Zahn Zunge Kinn Hals Schulter Arm Ellbogen Hand
+Finger Daumen Bauch Rücken Po Bein Knie Fuß Zeh Haut Seife Handtuch Zahnbürste Zahnpasta Kamm
+Bürste Dusche Badewanne Creme Pflaster Brille Rollstuhl Rollator Stock Tablette Fieber Husten Schnupfen
+
+# Kleidung
+Hose Hemd Bluse Rock Kleid Pullover Jacke Mantel Mütze Hut Schal Handschuh Socke Strumpf Schuh
+Stiefel Sandale Gürtel Knopf Tasche Rucksack Koffer Regenschirm Schirm Ring Kette
+
+# Familie und Menschen
+Mutter Vater Mama Papa Oma Opa Schwester Bruder Tochter Sohn Tante Onkel Enkel Enkelin Nachbar
+Nachbarin Freund Freundin Baby Kind Bäcker Bäckerin Metzger Friseur Gärtner Bauer Bäuerin Lehrerin Verkäufer
+
+# Tiere
+Hund Katze Maus Hase Pferd Kuh Schwein Schaf Ziege Huhn Hahn Ente Gans Vogel Taube Amsel Meise
+Igel Fuchs Reh Bär Affe Elefant Löwe Biene Fliege Mücke Käfer Schmetterling Spinne Schnecke Frosch
+
+# Draußen und Wetter
+Garten Blume Rose Tulpe Baum Ast Blatt Busch Gras Wiese Wald Feld Berg See Teich Bach Strand Sand
+Stein Erde Beet Zaun Bank Schaufel Rechen Harke Spaten Gießkanne Schubkarre Schlauch Leiter
+Sonne Regen Wolke Wind Schnee Eis Nebel Sturm Gewitter Blitz Donner Regenbogen Pfütze
+
+# Unterwegs
+Auto Bus Bahn Zug Straßenbahn Fahrrad Roller Ampel Kreuzung Brücke Bahnhof Haltestelle Fahrkarte
+Laden Markt Kasse Einkaufswagen Einkaufszettel Bäckerei Apotheke Post Brief Briefmarke Paket
+
+# Spiel und Freizeit
+Ball Puppe Würfel Karte Puzzle Buch Zeitung Stift Bleistift Papier Heft Radio Fernseher Telefon
+Handy Lied Gitarre Klavier Flöte Trommel Geschenk Geburtstag Weihnachten Ostern
+
+# Tun
+essen trinken kochen backen schneiden rühren schälen braten decken spülen abwaschen abtrocknen
+putzen wischen fegen kehren saugen waschen bügeln nähen stricken basteln malen zeichnen
+gießen pflanzen pflücken graben ernten schaufeln mähen harken füttern streicheln
+baden duschen kämmen rasieren schminken anziehen ausziehen schlafen träumen aufwachen gähnen
+sitzen stehen gehen laufen rennen hüpfen springen klettern schwimmen tanzen spazieren winken
+lachen weinen lächeln singen pfeifen flüstern rufen reden plaudern hören riechen schmecken fühlen
+frieren schwitzen niesen husten kratzen einkaufen bezahlen telefonieren spielen lesen schreiben
+
+# Wie etwas ist
+rot blau grün gelb orange braun grau lila rosa schwarz weiß bunt hell dunkel
+süß sauer salzig bitter scharf saftig knusprig warm kalt heiß kühl nass trocken sauber schmutzig
+weich hart glatt rund eckig spitz dick dünn müde hungrig durstig fröhlich traurig wütend gemütlich
+sonnig windig neblig regnerisch

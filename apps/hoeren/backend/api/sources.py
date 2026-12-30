@@ -9,15 +9,17 @@ from __future__ import annotations
 import json
 import time
 from collections.abc import Iterator
+from dataclasses import asdict
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 from wortlaut import ids
-from wortlaut.text import chunker, ki_lesen, llm, ocr, ollama, upload
+from wortlaut.text import chunker, ki_lesen, llm, ocr, ollama, uebungstext, upload
 
 from ..config import einstellungen
 from ..db.models import GUELTIG, Aufnahme, jetzt, Textquelle, Vorlage
@@ -35,6 +37,13 @@ class LLMAuftrag(BaseModel):
     thema: str = Field(min_length=1, max_length=500)
     altersspanne: str = Field(default="Erwachsene", max_length=100)
     umfang: int = Field(default=300, ge=50, le=3000)  # ungefähre Wortzahl
+    # Vorgaben an die Wörter (`wortlaut/text/uebungstext.py`); so verlangen sie nichts.
+    wortschatz: Literal["frei", "alltag", "einfach", "sehr_einfach"] = "frei"
+    uebungswoerter: list[
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]
+    ] = Field(default=[], max_length=100)
+    silben_median: int | None = Field(default=None, ge=1, le=4)
+    silben_max: int | None = Field(default=None, ge=1, le=10)
 
 
 class QuellenAntwort(BaseModel):
@@ -135,7 +144,10 @@ def aus_llm(
     * `{"stufe": "laden"}` - sofort; bis das erste Wort kommt. Bei einem
       Modell hinter Ollama dazu `geladen` und `ladezeit_s`.
     * `{"stufe": "schreiben", "woerter": n}` - mit jedem neuen Wort.
-    * `{"quelle": {…}}` - zuletzt, die angelegte Quelle.
+    * `{"stufe": "nachbessern", "runde": n, "runden": n, "offen": n}` - nur bei
+      Vorgaben an die Wörter: so viele Sätze werden noch umgeschrieben.
+    * `{"quelle": {…}, "bericht": {…}}` - zuletzt, die angelegte Quelle; bei
+      Vorgaben dazu, was der Text davon einhält.
     * `{"fehler": "…"}` - statt der Quelle, wenn es unterwegs scheitert.
 
     Was schon vorher feststeht - keine Textquelle eingerichtet -, kommt als
@@ -143,13 +155,7 @@ def aus_llm(
     """
     konfiguration = einstellungen()
     try:
-        stuecke = llm.stroeme_text(
-            llm.Auftrag(auftrag.thema, auftrag.altersspanne, auftrag.umfang, sprache),
-            anbieter=konfiguration.llm_provider,
-            api_schluessel=konfiguration.llm_api_key,
-            modell=konfiguration.llm_model,
-            basis_url=konfiguration.llm_base_url,
-        )
+        staende = _staende(auftrag, sprache)
     except ValueError as fehler:
         raise HTTPException(status_code=400, detail=str(fehler)) from fehler
 
@@ -161,18 +167,23 @@ def aus_llm(
             laden |= {"geladen": zustand.geladen, "ladezeit_s": zustand.ladezeit_s}
         yield _ereignis(laden)
         beginn = time.monotonic()
-        text = ""
+        erster = True
         woerter = 0
+        fertig = uebungstext.Fertig("", None)
         try:
-            for stueck in stuecke:
-                if not text and zustand is not None and not zustand.geladen:
+            for stand in staende:
+                if erster and zustand is not None and not zustand.geladen:
                     # Bis zum ersten Stück hat das Modell geladen.
                     ollama.merke_ladezeit(zustand.modell, time.monotonic() - beginn)
-                text += stueck
-                gezaehlt = len(text.split())
-                if gezaehlt != woerter:
-                    woerter = gezaehlt
+                erster = False
+                if isinstance(stand, uebungstext.Fertig):
+                    fertig = stand
+                elif isinstance(stand, uebungstext.Nachbessern):
+                    yield _ereignis({"stufe": "nachbessern", **asdict(stand)})
+                elif stand.woerter > woerter:
+                    woerter = stand.woerter
                     yield _ereignis({"stufe": "schreiben", "woerter": woerter})
+            bericht = asdict(fertig.bericht) if fertig.bericht else None
             quelle = _lege_quelle_an(
                 db,
                 sprecher,
@@ -182,8 +193,9 @@ def aus_llm(
                     **auftrag.model_dump(),
                     "anbieter": konfiguration.llm_provider,
                     "modell": konfiguration.llm_model,
+                    **({"bericht": bericht} if bericht else {}),
                 },
-                text=text.strip(),
+                text=fertig.text.strip(),
                 sprache=sprache,
             )
         except ValueError as fehler:
@@ -192,7 +204,9 @@ def aus_llm(
         except HTTPException as fehler:
             yield _ereignis({"fehler": fehler.detail})
             return
-        yield _ereignis({"quelle": quelle.model_dump()})
+        yield _ereignis(
+            {"quelle": quelle.model_dump(), **({"bericht": bericht} if bericht else {})}
+        )
 
     return StreamingResponse(
         ereignisse(),
@@ -200,6 +214,41 @@ def aus_llm(
         # Kein Zwischenspeicher unterwegs, sonst kämen alle Stände am Ende.
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+def _staende(
+    auftrag: LLMAuftrag, sprache: str
+) -> Iterator[uebungstext.Schreiben | uebungstext.Nachbessern | uebungstext.Fertig]:
+    """Der Text als Folge von Zwischenständen, frei oder nach Vorgaben.
+
+    Was an der Einstellung fehlt, kommt sofort als `ValueError`, nicht erst
+    beim ersten Stand.
+    """
+    konfiguration = einstellungen()
+    zugang = {
+        "anbieter": konfiguration.llm_provider,
+        "api_schluessel": konfiguration.llm_api_key,
+        "modell": konfiguration.llm_model,
+        "basis_url": konfiguration.llm_base_url,
+    }
+    wunsch = llm.Auftrag(auftrag.thema, auftrag.altersspanne, auftrag.umfang, sprache)
+    vorgaben = uebungstext.Vorgaben(
+        wortschatz=auftrag.wortschatz,
+        uebungswoerter=tuple(dict.fromkeys(auftrag.uebungswoerter)),
+        silben_median=auftrag.silben_median,
+        silben_max=auftrag.silben_max,
+    )
+    if vorgaben.leer:
+        return _frei(llm.stroeme_text(wunsch, **zugang))
+    return uebungstext.schreibe(wunsch, vorgaben, llm.verbindung(**zugang))
+
+
+def _frei(stuecke: Iterator[str]) -> Iterator[uebungstext.Schreiben | uebungstext.Fertig]:
+    text = ""
+    for stueck in stuecke:
+        text += stueck
+        yield uebungstext.Schreiben(len(text.split()))
+    yield uebungstext.Fertig(text, None)
 
 
 def _ereignis(daten: dict) -> str:
