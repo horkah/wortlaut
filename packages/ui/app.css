@@ -17,6 +17,11 @@
   /* Was ein Mensch geprüft hat - die Marke „editiert" an einer Aufnahme. */
   --editiert: #1f7a3a;
   --text: #1c1b19;
+  /* Die Silben im Wechsel (`Silbentext.svelte`): Blau gegen Orangebraun, auch
+     bei Farbfehlsichtigkeit zu trennen, und beide dunkel genug zum Lesen. Kein
+     Rot - das heißt hier Fehler. */
+  --silbe-a: #12408a;
+  --silbe-b: #b04a00;
   --hintergrund: #faf9f7;
   --schrift-familie: system-ui, -apple-system, 'Segoe UI', sans-serif;
   color-scheme: light;

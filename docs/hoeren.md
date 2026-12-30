@@ -141,10 +141,24 @@ auf dem Server gibt es nicht: Wie laut jemand spricht, gehört zu den Daten.
 
 ### Darstellung - und was überhaupt dasteht
 
-Farben, Schriftart und Schriftgrößen, je mit Probe. Die acht Farben stehen als
-Raster: Farbfeld zum Antippen, daneben der Hex-Wert als überschreibbares Feld
+Farben, Schriftart, Schriftgrößen und farbige Silben, mit Probe. Die Farben
+stehen als Raster: Farbfeld zum Antippen, daneben der Hex-Wert als überschreibbares Feld
 (`#1b4d3e`, `1b4d3e`, `#abc`); Ungültiges springt zurück. Ein Pfeil am
 Zeilenende holt eine Farbe zurück, **Auf Vorgaben zurücksetzen** alles.
+
+**Silben in Farbe.** Eine Lesehilfe, von Haus aus an: Die Silben wechseln
+zwischen zwei Farben, in `hören` beim Satz zum Vorlesen, in `schreiben` bei den
+Abschnitten. Der Schalter „Silben farbig" stellt sie ab, die beiden Töne stehen
+bei den Farben. Nur für deutsche Profile. Berechnet wird im Browser und nur für
+die Anzeige (`packages/ui/silben.ts`) - Korpus, Training, Vorlesen und
+Zwischenablage sehen den Text, wie er ist.
+
+Getrennt wird nach Trennmustern, Regeln und einer Liste von Ausnahmen:
+`packages/ui/silben-ausnahmen.txt`. Trennt wortlaut ein Wort falsch, kommt es
+dort als eigene Zeile hinein (`the-a-ter`); wie, steht am Anfang der Datei. Die
+Änderung gilt nach dem nächsten Bau (`docker compose up -d --build`). Ganz ohne
+Fehler geht es nicht: Fremdwörter und Namen bleiben unsicher, und eine
+„Wachstube" kann eine Stube oder eine Tube sein.
 
 Darunter Schalter für alles Sichtbare, im Aufbau der Kopfleiste: die Apps, je
 App ihre Ansichten, die Menüpunkte. Wer nur diktiert, blendet `hören` aus; wer

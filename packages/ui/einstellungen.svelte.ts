@@ -12,7 +12,7 @@
  *
  * Weil die Werte geteilt sind, ist es auch die Ansicht dazu - sie steht einmal
  * in `Audio.svelte` (Mikrofon, Vorlesen) und einmal in
- * `Darstellung.svelte` (Farben, Schrift).
+ * `Darstellung.svelte` (Farben, Schrift, Silben).
  */
 import {
   SCHALTBARE_APPS,
@@ -32,6 +32,7 @@ const VONSELBST_SCHLUESSEL = 'wortlaut.vorlesen.vonselbst';
 const SCHRIFT_SCHLUESSEL = 'wortlaut.schrift';
 const SCHRIFTART_SCHLUESSEL = 'wortlaut.schriftart';
 const GRUNDSCHRIFT_SCHLUESSEL = 'wortlaut.grundschrift';
+const SILBEN_SCHLUESSEL = 'wortlaut.silben';
 const FARBE_SCHLUESSEL_VORSILBE = 'wortlaut.farbe.';
 const SICHTBAR_SCHLUESSEL_VORSILBE = 'wortlaut.sichtbar.';
 
@@ -67,6 +68,13 @@ export const AUTOPEGEL_VORGABE = true;
 export const VONSELBST_VORGABE = true;
 
 /**
+ * Ob deutsche Texte zum Lesen in farbigen Silben stehen (`Silbentext.svelte`).
+ *
+ * Vorgabe `true`: Wer die Hilfe braucht, soll sie nicht erst suchen müssen.
+ */
+export const SILBEN_VORGABE = true;
+
+/**
  * Die Farbtöne, die die App tatsächlich benutzt (siehe `app.css`), mit dem
  * Namen für die Ansicht und der Vorgabe, auf die „Auf Vorgaben zurücksetzen"
  * zurückfällt. `schluessel` ist zugleich der Name der CSS-Variable - ohne die
@@ -76,6 +84,8 @@ export const FARBEN: { schluessel: string; name: string; vorgabe: string }[] = [
   { schluessel: 'akzent', name: 'Akzentfarbe', vorgabe: '#1b4d3e' },
   { schluessel: 'akzent-hell', name: 'Akzentfarbe, hell', vorgabe: '#e4ece9' },
   { schluessel: 'text', name: 'Schriftfarbe', vorgabe: '#1c1b19' },
+  { schluessel: 'silbe-a', name: 'Silben, erste Farbe', vorgabe: '#12408a' },
+  { schluessel: 'silbe-b', name: 'Silben, zweite Farbe', vorgabe: '#b04a00' },
   { schluessel: 'hintergrund', name: 'Hintergrund', vorgabe: '#faf9f7' },
   { schluessel: 'rand', name: 'Rahmen', vorgabe: '#d8d4cd' },
   { schluessel: 'gedaempft', name: 'Gedämpfter Text', vorgabe: '#6b6b6b' },
@@ -148,6 +158,7 @@ export const einstellungen = $state({
   schriftRem: zahl(SCHRIFT_SCHLUESSEL, SCHRIFT_VORGABE, SCHRIFT_SPANNE),
   schriftart: localStorage.getItem(SCHRIFTART_SCHLUESSEL) ?? SCHRIFTART_VORGABE,
   grundschriftPx: zahl(GRUNDSCHRIFT_SCHLUESSEL, GRUNDSCHRIFT_VORGABE, GRUNDSCHRIFT_SPANNE),
+  silben: (localStorage.getItem(SILBEN_SCHLUESSEL) ?? String(SILBEN_VORGABE)) === 'true',
   farben: farbwerte(),
   sichtbar: sichtbarkeiten(),
 });
@@ -202,6 +213,11 @@ export function setzeTempo(wert: number): void {
 export function setzeSchrift(wert: number): void {
   einstellungen.schriftRem = wert;
   localStorage.setItem(SCHRIFT_SCHLUESSEL, String(wert));
+}
+
+export function setzeSilben(an: boolean): void {
+  einstellungen.silben = an;
+  localStorage.setItem(SILBEN_SCHLUESSEL, String(an));
 }
 
 /**
@@ -274,6 +290,7 @@ export function setzeDarstellungZurueck(): void {
   setzeSchriftart(SCHRIFTART_VORGABE);
   setzeGrundschrift(GRUNDSCHRIFT_VORGABE);
   setzeSchrift(SCHRIFT_VORGABE);
+  setzeSilben(SILBEN_VORGABE);
   // Die Sichtbarkeit gehört dazu, und zwar als Rückweg: Wer sich die Leiste
   // leer geräumt hat, holt hier alles auf einmal zurück, statt Schalter für
   // Schalter zu raten, welcher gefehlt hat.

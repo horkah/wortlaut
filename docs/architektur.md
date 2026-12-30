@@ -152,6 +152,7 @@ wortlaut/
 │       ├── zugang.ts, wer.ts, pin.svelte.ts, api.ts, route.ts, reiter.ts, hilfe.ts
 │       ├── Audio.svelte, Darstellung.svelte, System.svelte, Zugangsdaten.svelte
 │       ├── Recorder.svelte, Mikrofontest.svelte, mikrofon.ts, speak.ts
+│       ├── Silbentext.svelte, silben.ts, silben-ausnahmen.txt  # farbige Silben
 │       ├── Pegelverlauf.svelte, ausschnitt.ts, Textvergleich.svelte, diff.ts
 │       └── zeit.ts, einstellungen.svelte.ts, app.css, …
 │

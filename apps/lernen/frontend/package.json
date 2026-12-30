@@ -16,6 +16,7 @@
     "vite": "^6.0.0"
   },
   "dependencies": {
-    "echarts": "^6.1.0"
+    "echarts": "^6.1.0",
+    "hyphen": "^1.14.1"
   }
 }

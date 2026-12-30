@@ -12,6 +12,8 @@
    * Abschnitt, der gerade neu eingesprochen wird (kräftig umrandet, wartet
    * auf den Menschen).
    */
+  import Silbentext from './Silbentext.svelte';
+
   type Abschnitt = { id: string; text: string; herkunft: string };
 
   let {
@@ -44,7 +46,7 @@
         class:neu={abschnitt.herkunft === 'neu'}
         onclick={() => onwaehle(abschnitt.id)}
       >
-        {abschnitt.text}
+        <Silbentext text={abschnitt.text} />
       </button>
     </li>
   {/each}
@@ -62,6 +64,8 @@
 
   /* Fläche statt Linie: die Zielperson trifft mit dem Finger, nicht mit der Maus. */
   .abschnitt {
+    /* Bezug für den unsichtbaren Satz in `Silbentext`. */
+    position: relative;
     font: inherit;
     text-align: left;
     width: 100%;

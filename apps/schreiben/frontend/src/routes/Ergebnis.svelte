@@ -16,6 +16,7 @@
   import AudioPlayer from '$ui/AudioPlayer.svelte';
   import Recorder from '$ui/Recorder.svelte';
   import SegmentList from '$ui/SegmentList.svelte';
+  import Silbentext from '$ui/Silbentext.svelte';
   import { einstellungen } from '$ui/einstellungen.svelte';
   import {
     brichAllesAb,
@@ -261,7 +262,7 @@
 {#if bearbeitet}
   <div class="karte">
     <p class="gedaempft">Diesen Abschnitt noch einmal sprechen:</p>
-    <p class="satz" style="font-size:{einstellungen.schriftRem}rem">{bearbeitet.text}</p>
+    <p class="satz" style="font-size:{einstellungen.schriftRem}rem"><Silbentext text={bearbeitet.text} /></p>
     <AudioPlayer quelle={aufnahmeUrl} beschriftung="So klang es" />
     <div class="mitte">
       <Recorder
@@ -345,6 +346,7 @@
     margin-top: 0.5rem;
   }
   .satz {
+    position: relative;
     line-height: 1.4;
     margin: 0.5rem 0 1rem;
   }

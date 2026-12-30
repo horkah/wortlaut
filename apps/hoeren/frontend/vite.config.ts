@@ -16,6 +16,9 @@ export default defineConfig({
   resolve: {
     // Geteilte Komponenten liegen außerhalb dieser App.
     alias: { $ui: resolve(repowurzel, 'packages/ui') },
+    // `packages/ui` hat kein eigenes node_modules: Was es an Paketen benutzt
+    // (`silbenlader.svelte.ts`), liegt in dem der App.
+    dedupe: ['hyphen'],
   },
   server: {
     // Ohne diese Freigabe verweigert Vite Dateien oberhalb des Projektordners.

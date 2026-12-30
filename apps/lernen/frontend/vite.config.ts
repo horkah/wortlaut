@@ -20,6 +20,9 @@ export default defineConfig({
   resolve: {
     // Geteilte Komponenten liegen außerhalb dieser App.
     alias: { $ui: resolve(repowurzel, 'packages/ui') },
+    // `packages/ui` hat kein eigenes node_modules: Was es an Paketen benutzt
+    // (`silbenlader.svelte.ts`), liegt in dem der App.
+    dedupe: ['hyphen'],
   },
   server: {
     // Eigener Port, damit „hören" (5173) und „schreiben" (5174) daneben laufen.

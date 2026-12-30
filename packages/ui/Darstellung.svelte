@@ -1,6 +1,6 @@
 <script lang="ts">
   /**
-   * Farben, Schriftart und Schriftgrößen - eine eigene Ansicht neben
+   * Farben, Schriftart, Schriftgrößen und farbige Silben - eine eigene Ansicht neben
    * `Audio.svelte`.
    *
    * Warum getrennt: siehe `DARSTELLUNG_PFAD` in `apps.ts`. Die Werte selbst,
@@ -25,6 +25,7 @@
     setzeSchrift,
     setzeSchriftart,
     setzeSichtbar,
+    setzeSilben,
     FARBEN,
     GRUNDSCHRIFT_SPANNE,
     SCHRIFT_SPANNE,
@@ -172,8 +173,34 @@
     />
   </label>
 
+  <h2
+    use:erklaert={'Färbt die Silben abwechselnd: in „hören“ den Satz zum Vorlesen, in „schreiben“ den erkannten Text. Gilt für Profile in deutscher Sprache. Die beiden Farben stehen oben bei den Farben.'}
+  >
+    Silben
+  </h2>
+  <ul class="schalter">
+    <li>
+      <label>
+        <span class="name">Silben farbig</span>
+        <input
+          type="checkbox"
+          role="switch"
+          checked={einstellungen.silben}
+          onchange={(ereignis) => setzeSilben(ereignis.currentTarget.checked)}
+        />
+      </label>
+    </li>
+  </ul>
+
+  <!-- Die Probe ist ein deutscher Satz, gleich welche Sprache das Profil hat. -->
   <div class="karte">
-    <PromptView vorher={null} aktuell={{ id: 'probe', text: PROBE }} nachher={null} schriftRem={einstellungen.schriftRem} />
+    <PromptView
+      vorher={null}
+      aktuell={{ id: 'probe', text: PROBE }}
+      nachher={null}
+      schriftRem={einstellungen.schriftRem}
+      sprache="de"
+    />
   </div>
 
   <h2
@@ -208,7 +235,7 @@
   {/each}
 
   <h2
-    use:erklaert={'Setzt Farben, Schriftart, Schriftgrößen und die Sichtbarkeit auf die Vorgaben zurück; danach steht jeder Punkt wieder in der Leiste.'}
+    use:erklaert={'Setzt Farben, Schriftart, Schriftgrößen, Silben und die Sichtbarkeit auf die Vorgaben zurück; danach steht jeder Punkt wieder in der Leiste.'}
   >
     Zurücksetzen
   </h2>
@@ -268,7 +295,7 @@
     max-width: 20rem;
   }
 
-  /* Acht Farben als Raster statt als acht Blöcke untereinander.
+  /* Die Farben als Raster statt als Blöcke untereinander.
      Vorher hatte jede Farbe eine eigene Beschriftungszeile, ein Farbfeld und
      ein breites Textfeld - drei Zeilen Höhe für einen Wert, und die ganze
      Seite scrollte an den Schriftgrößen vorbei, die eigentlich der Anlass

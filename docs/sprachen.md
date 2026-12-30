@@ -42,6 +42,7 @@ languages**, their labels and the default: `wortlaut/sprachen.py`
 | OCR reads with the profile's dictionary | `wortlaut/text/ocr.py` |
 | Probe sentences exist per language | `apps/hoeren/backend/api/prompts.py`, `packages/ui/Audio.svelte` |
 | Server and browser voices are filtered by the profile language; without one the browser sets none | `wortlaut/vorlesen.py`, `packages/ui/speak.ts` |
+| Coloured syllables are drawn for German profiles only; another language needs its own hyphenation patterns and exceptions | `packages/ui/Silbentext.svelte`, `silbenlader.svelte.ts` |
 | Error metrics normalise Unicode-aware | `wortlaut/metriken.py` |
 | Timestamps are stored in UTC and formatted in the browser | `packages/ui/zeit.ts` |
 

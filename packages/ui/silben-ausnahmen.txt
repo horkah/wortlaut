@@ -1,0 +1,322 @@
+# Ausnahmen für die farbigen Silben (siehe `silben.ts`).
+#
+# Hier steht, was Trennmuster und Regeln falsch oder gar nicht trennen. Eine
+# Ausnahme je Zeile, die Silben durch Bindestriche getrennt:
+#
+#   the-a-ter      genau dieses Wort
+#   the-a-ter*     Wörter, die so anfangen     (Theaterstück)
+#   *the-a-ter     Wörter, die so aufhören     (Stadttheater)
+#   *the-a-ter*    Wörter, in denen es steckt  (Stadttheaterkasse)
+#
+# Groß und klein ist gleich, alles hinter `#` ist Kommentar, die Reihenfolge
+# ist egal: Passen mehrere, gilt für ihren Teil die längste. Was der Eintrag
+# nicht nennt - den Rest des Wortes -, trennen weiterhin Muster und Regeln.
+#
+# Ein Bindestrich am Ende trennt auch hinter dem letzten Stück: `bei-ge-*`
+# macht aus „beigelegt" „bei-ge-legt".
+#
+# Vorsicht mit dem letzten Buchstaben: `*er-folg*` träfe auch „Erfolge" und
+# hielte dort „folge" zusammen. Darum steht dann `*er-fol-ge*` daneben.
+#
+# Die Datei wandert beim Bau ins Frontend. Eine Änderung gilt nach dem
+# nächsten Bau (docs/hoeren.md, „Silben in Farbe").
+
+# ── Vokal am Anfang eines Wortteils ─────────────────────────────────────────
+*ü-be*              # darüber, gegenüber, ausüben
+*ü-bu*              # Truppenübung
+*o-be*              # erobern, Staatsoberhaupt
+*o-fen*
+*ö-fen*
+u-fer*
+fluss-u-fer*
+rhein-u-fer*
+see-u-fer*
+*o-per
+*o-pern
+o-pern*
+*o-xi-da*
+*o-xid*             # Kohlendioxid
+*a-bend*            # Sonntagabend
+*a-ben-de*
+*a-bend-es-se*
+mit-tag-es-se*
+*e-be-ne*
+*un-e-ben*
+e-ben-er-dig*
+so-e-ben
+*e-he
+*un-e-he-li*
+*e-ner-gi*
+*e-ner-gi-en
+*e-lek-tr*
+*e-le-men*
+*a-gen-tu*
+*a-gen-te*
+*a-larm*
+*a-lar-mi*
+*a-na-ly*
+*a-dres-s*
+*a-ka-de-mi*
+*a-po-the-ke*
+*a-pos-tel*
+*a-bi-tur*
+*a-bi-tu-ri*
+*al-pha*
+*as-pekt*
+*as-pek-te*
+*as-phalt*
+*as-phal-tie*
+*i-dee
+*i-de-en*
+*i-de-al*
+*i-de-a-le*
+*i-de-a-li*
+*i-di-ot*
+*i-di-o-te*
+*i-di-o-ti*
+*i-ni-ti*           # Initiative, initiieren
+*in-dus-tri*
+*in-stinkt*
+*in-stink-te*
+*in-stink-ti*
+*o-ri-en*
+*ö-ko-no*
+*ö-ko-lo*
+*o-a-se*
+*o-ze-an*
+*o-ze-a-ne*
+*o-ze-a-ni*
+*e-xa-men*
+*ex-trem*
+*ex-tre-me*
+*ex-tre-mi*
+*ex-por-te*
+drei-e-cke*
+drei-e-cki*
+vier-e-cke*
+vier-e-cki*
+recht-e-cke*
+recht-e-cki*
+stra-ßen-e-cke*
+haus-e-cke*
+erz-en-gel*
+meer-en-ge*
+ein-ö-de*
+blut-e-gel*
+ur-al-te*
+a-or-ta*
+im-men-se*
+
+# ── Vorsilben ───────────────────────────────────────────────────────────────
+bei-ge-*            # beigetragen, beigelegt
+bei-ges             # die Farbe
+bei-gen
+*er-öff-ne*
+*er-öff-nu*
+*er-hal-te*
+*er-hal-tu*
+*er-ge-hen*
+*er-geb-nis*
+*er-eig-nis*
+*er-hö-he*
+*er-hö-hu*
+*er-ho-lu*
+*er-zeu-ge*
+*er-zeu-gu*
+*er-schei-nu*
+*er-kannt*
+*er-kann-te*
+*er-ken-ne*
+*er-ken-nu*
+*er-klä-re*
+*er-klä-ru*
+*er-näh-ru*
+*er-stat-te*
+*er-stat-tu*
+*er-trä-ge*
+*er-wei-te*
+*er-laub-nis*
+*er-satz*
+*er-folg*
+*er-fol-ge*
+*er-fol-gu*
+*ent-spre-che*
+*voll-en-de*
+*voll-en-du*
+*rück-er-o-be*
+auf-er-*            # auferstehen, auferlegen
+ne-ben-*            # nebeneinander
+*be-ste-he*
+*be-ste-che*
+*be-ste-chu*
+*be-in-hal*
+*be-at-mu*
+*re-in-kar*
+*de-in-stal*
+in-ter-a-gie*
+ir-re-ver-*
+ver-e-del*
+ver-e-de-lu*
+ver-e-wigt*
+ver-e-wi-ge*
+ge-a-del*
+an-den-ken*
+*an-mel-de*
+*an-mel-du*
+*an-kün-di*
+*an-schlag*
+*an-schla-ge*
+*aus-wahl*
+*aus-sen-du*
+*es-senz*
+*es-sen-zi*
+
+# ── Zwei Vokale, zwei Silben ────────────────────────────────────────────────
+*the-a-ter*
+*the-a-tr*
+*re-a-le*
+*re-a-li*
+*re-a-gi*
+*re-a-ni-m*
+*kre-a-ti*
+*kre-a-tu*
+*kre-iert*
+*kre-ier-te*
+*kre-ie-re*
+*ko-o-pe*
+*ko-a-li*
+ko-a-la*
+*ko-e-xis*
+*nu-kle-a-re*
+*li-ne-ar*
+*li-ne-a-re*
+ge-ne-a-lo*
+*po-et*
+*po-e-te*
+*po-e-ti*
+*po-e-sie*
+*cha-os*
+*cha-o-te*
+*cha-o-ti*
+*ar-chä-o*
+*tro-phä-e*
+*leu-kä-mie*
+*a-nä-mi*
+hy-ä-ne*
+*hy-gi-e-ne*
+pha-ra-o*
+a-e-ro*
+*tu-os              # virtuos
+*tu-o-se*           # Spirituosen
+*tu-o-si*
+*pro-te-in*
+*pro-te-i-ne*
+*kof-fe-in*
+*ko-ka-in*
+*he-ro-in*
+*he-ro-isch*
+*he-ro-i-sche*
+*ro-id*             # Android
+*ro-i-de*
+*no-id*
+*rho-i-de*
+*mo-sa-ik*
+*na-iv*
+*na-i-ve*
+*na-i-vi*
+*the-ist
+*the-is-te*
+*the-is-ti*
+*the-is-m*
+*go-ist
+*go-is-te*
+*go-is-ti*
+*go-is-m*
+ru-i-ne*
+je-su-it*
+je-su-i-te*
+*ho-mö-o*
+et-wa-i-ge*
+schi-i-te*
+schi-i-ti*
+
+# ── Fremdwörter, die das Zeilenende anders trennt ───────────────────────────
+*ad-ä-qua*
+*a-no-nym*
+*a-no-ny-me*
+*a-no-ny-mi*
+*a-no-ny-mo*
+*a-no-ny-mu*
+psy-chi-a-*
+*sy-no-nym*
+*sy-no-ny-me*
+*pseu-do-nym*
+*pseu-do-ny-me*
+*sy-na-go-ge*
+*sy-no-de*
+*pä-da-go-g*
+*pro-ta-go-nis*
+*an-ta-go-nis*
+*de-ma-go-ge*
+*vi-ta-min*
+*vi-ta-mi-ne*
+*vi-ta-mi-ni*
+*am-phe-ta-min*
+pa-ra-ce-ta-mol*
+*pa-no-ra-m*
+pa-ro-di*
+pa-ro-di-en
+*pa-ral-lel*
+*pa-ral-le-le*
+prä-te-ri-tum*
+*re-le-van*
+*au-to-re*
+*au-to-ri*
+*au-to-ren-nen*
+
+# ── Namen und Länder ────────────────────────────────────────────────────────
+*a-me-ri-ka*
+*a-fri-ka*
+*a-si-en*
+*a-si-a-te*
+*a-si-a-ti*
+*i-ta-li-en*
+*i-ta-li-e-ner*
+*i-ta-li-e-ni*
+*u-kra-i-ne*
+*u-kra-i-ni*
+*bay-e-ri*
+*kro-a-te*
+*kro-a-ti*
+*ko-re-a-ner*
+*ko-re-a-ni*
+is-ra-el*
+is-ra-e-li*
+ha-wai-i*
+ne-a-pel*
+ba-le-a-ren
+mi-cha-el*
+mi-cha-e-la*
+mi-cha-e-lis
+ra-pha-el*
+ra-fa-el*
+da-ni-e-la*
+ga-bri-e-la*
+ga-bri-e-le*
+be-a-te
+be-a-tri*
+wei-gel*
+george*
+gio-van*
+san-ti-a-go
+se-oul
+peo-ple
+fa-shion*
+lan-guage*
+por-te-mon-naie*
+
+# ── Einzelne Wörter ─────────────────────────────────────────────────────────
+spie-gel-ei*
+wach-stu-be*        # die Stube der Wache, nicht die Tube aus Wachs
+*mühl-a-cker
+*sau-ger*
