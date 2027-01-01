@@ -6,7 +6,7 @@
  * (`wortlaut/schluessel.py` im Backend):
  *
  * - der **Trainerschlüssel**: ein Training beauftragen oder neu starten, einen
- *   Lauf samt Modell löschen, das Fehlerprotokoll lesen;
+ *   Lauf samt Modell löschen, das Gesamtwissen und das Fehlerprotokoll lesen;
  * - der **Bearbeitungsschlüssel**: Aufnahmen bearbeiten in „hören" -
  *   zuschneiden, teilen, berichtigen.
  *

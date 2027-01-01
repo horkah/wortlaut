@@ -6,7 +6,7 @@ deshalb hinter je einem eigenen Geheimnis:
 
 * der **Trainerschlüssel** (`WORTLAUT_TRAINER_KEY`, `X-Trainer-Key`): ein
   Training beauftragen oder neu starten, einen Lauf samt Modell löschen, das
-  Fehlerprotokoll lesen;
+  Gesamtwissen und das Fehlerprotokoll lesen;
 * der **Bearbeitungsschlüssel** (`WORTLAUT_EDITOR_KEY`, `X-Editor-Key`): jeder
   Weg des Zuschnitts in „hören".
 
