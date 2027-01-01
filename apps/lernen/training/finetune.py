@@ -320,7 +320,7 @@ def trainiere(
         Seq2SeqTrainingArguments,
         WhisperFeatureExtractor,
         WhisperForConditionalGeneration,
-        WhisperTokenizerFast,
+        WhisperTokenizer,
     )
     from wortlaut import corpus
 
@@ -378,9 +378,9 @@ def trainiere(
     # Fest gesetzt: Sprache zu erkennen kostet bei kurzen Sätzen Genauigkeit.
     sprache = str(auftrag.get("sprache") or sprachen.VORGABE)
     ausleser = WhisperFeatureExtractor.from_pretrained(basismodell)
-    # Der schnelle Zerteiler: Nur er schreibt `tokenizer.json`, und ohne sie
-    # lädt faster-whisper still den Zerteiler von `whisper-tiny`.
-    zerteiler = WhisperTokenizerFast.from_pretrained(
+    # Sprache und Aufgabe stehen damit vor jedem Lerntext - dieselben Marken, mit
+    # denen faster-whisper später diktiert und misst.
+    zerteiler = WhisperTokenizer.from_pretrained(
         basismodell, language=sprache, task="transcribe"
     )
     # Bei LoRA das eingefrorene Grundmodell in halber Genauigkeit, der Zusatz
@@ -398,14 +398,6 @@ def trainiere(
     modell.generation_config.task = "transcribe"
     modell.generation_config.forced_decoder_ids = None
     modell.config.forced_decoder_ids = None
-
-    # Whispers `config.json` führt Erzeugungsparameter (`max_length`,
-    # `suppress_tokens`, …), die in die `generation_config` gehören.
-    # `save_pretrained` räumt sie bei jedem Zwischenstand mit Warnung um und
-    # setzt dabei den Wert der `config` über den richtigen - bei `small` 86
-    # statt 88 unterdrückte Marken. Hier fällt die `config`-Seite weg.
-    for feld in list(modell.config._get_non_default_generation_parameters()):
-        setattr(modell.config, feld, None)
 
     if methode == laeufe.LORA:
         from huggingface_hub import try_to_load_from_cache
@@ -589,10 +581,10 @@ def trainiere(
         gradient_accumulation_steps=zuschnitt.akkumulation,
         # Aktivierungen beim Rückwärtsgang neu rechnen: dieselben Gradienten,
         # weniger Platz - wenn der Probeschritt es verlangt (`zuschneiden`).
-        gradient_checkpointing=sparsam,
+        activation_checkpointing=sparsam,
         # Sonst warnt torch je Schritt, und die reentrante Fassung verträgt
         # eingefrorene LoRA-Gewichte schlecht.
-        gradient_checkpointing_kwargs={"use_reentrant": False} if sparsam else None,
+        activation_checkpointing_kwargs={"use_reentrant": False} if sparsam else None,
         learning_rate=float(rezept["lernrate"]),
         warmup_steps=warmlauf,
         num_train_epochs=durchgaenge,
@@ -666,9 +658,12 @@ def trainiere(
     if pruefplan.dekodiert:
         # Genug für den längsten Satz der Validierung und etwas Übermaß -
         # mehr erzeugt nur ein Stand, der sich wiederholt.
-        laengste_pruefung = max(len(zerteiler(str(zeile["text"])).input_ids) for zeile in messzeilen)
+        laengste_pruefung = max(
+            len(zerteiler(str(zeile["text"]), add_special_tokens=False).input_ids)
+            for zeile in messzeilen
+        )
         trainer.neue_marken = min(
-            int(modell.config.max_target_positions) // 2, 2 * laengste_pruefung + 10
+            int(modell.config.max_target_positions) // 2, 2 * laengste_pruefung + 16
         )
 
     bericht.stufe("training")
@@ -721,7 +716,7 @@ def trainiere(
     if methode == laeufe.LORA:
         # Zusammengerechnet: CTranslate2 kennt kein LoRA.
         modell = modell.merge_and_unload()
-    modell.save_pretrained(gewichte, safe_serialization=True)
+    modell.save_pretrained(gewichte)
     # Die Umwandlung nimmt beide mit (`wandle_um`).
     zerteiler.save_pretrained(gewichte)
     ausleser.save_pretrained(gewichte)
@@ -859,9 +854,9 @@ def _probeschritt(
     import torch
 
     if sparsam:
-        modell.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        modell.activation_checkpointing_enable(activation_checkpointing_kwargs={"use_reentrant": False})
     else:
-        modell.gradient_checkpointing_disable()
+        modell.activation_checkpointing_disable()
     modell.train()
     geraet = next(modell.parameters()).device
     merkmale = torch.zeros((stapel, mel_kanaele, mel_rahmen), device=geraet)
@@ -934,7 +929,7 @@ def zuschneiden(
             # Wie beim Probeschritt zuletzt eingestellt - der Trainer schaltet
             # das Sparen nur ein, nie aus.
             if not sparsam:
-                modell.gradient_checkpointing_disable()
+                modell.activation_checkpointing_disable()
             bericht.sage(
                 f"Zuschnitt: {diese_karte.name} · {plan.beschreibung()} · "
                 f"Probeschritt {spitze:.0f} MB, Optimierer {zusatz:.0f} MB, "
