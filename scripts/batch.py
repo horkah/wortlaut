@@ -1,0 +1,104 @@
+"""Mehrere Trainings nacheinander beauftragen: die beste Strategie und die nächstbesten.
+
+    make batch SPEAKER=spr_… [FOLGE=5] [BESTE_MAL=2] [FOLGE_MAL=1] [ZEIGEN=1]
+    uv run python scripts/batch.py <sprecher_id> [--folge 5] [--beste-mal 2] [--folge-mal 1] [--zeigen]
+    docker compose exec wortlaut python scripts/batch.py …          # im Betrieb
+
+Welche Strategien das sind, sagt die Auswertung der Trainingsgeschichte dieses
+Sprechers (`services/strategien.py`) - dieselbe wie in der Oberfläche.
+`--zeigen` beauftragt nichts. Gerechnet wird im Läufer, einer nach dem anderen.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import sys
+from pathlib import Path
+
+# Ausführbar ohne Installation: Repository-Wurzel in den Suchpfad legen.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from sqlalchemy.orm import Session
+from wortlaut import corpus, db, laeufe
+
+from apps.hoeren.backend.db.models import Sprecher
+from apps.lernen.backend.config import einstellungen
+from apps.lernen.backend.services import auftraege, strategien
+
+
+def _prozent(wert: float) -> str:
+    return f"{math.expm1(wert) * 100:+.0f} %"
+
+
+def zeile(rang: strategien.Rang) -> str:
+    if rang.gesperrt:
+        herkunft = f"nicht bestellbar: {rang.gesperrt}"
+    elif rang.laeufe:
+        herkunft = f"{rang.laeufe}× gerechnet"
+    else:
+        herkunft = "noch nie gerechnet"
+    abstand = (
+        f"{_prozent(rang.abstand.wert)} [{_prozent(rang.abstand.unten)}; "
+        f"{_prozent(rang.abstand.oben)}]"
+        if rang.abstand.fehler
+        else "die beste"
+    )
+    wer = f"{rang.wer:.3f}".replace(".", ",") if rang.wer is not None else "-"
+    return f"{rang.strategie.code:<24} WER {wer:<6} {abstand:<28} {herkunft}"
+
+
+def main() -> int:
+    argumente = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    argumente.add_argument("sprecher_id")
+    argumente.add_argument("--folge", type=int, default=strategien.FOLGE_ANZAHL)
+    argumente.add_argument("--beste-mal", type=int, default=strategien.BESTE_MAL)
+    argumente.add_argument("--folge-mal", type=int, default=strategien.FOLGE_MAL)
+    argumente.add_argument("--zeigen", action="store_true", help="nur zeigen, nichts beauftragen")
+    wahl = argumente.parse_args()
+    if not 0 <= wahl.folge <= strategien.FOLGE_HOECHSTENS:
+        raise SystemExit(f"--folge: 0 bis {strategien.FOLGE_HOECHSTENS}.")
+    if wahl.beste_mal > strategien.WIEDERHOLUNGEN_HOECHSTENS:
+        raise SystemExit(f"--beste-mal: höchstens {strategien.WIEDERHOLUNGEN_HOECHSTENS}.")
+
+    datenverzeichnis = einstellungen().data_dir
+    pfad = corpus.datenbank_pfad(datenverzeichnis, wahl.sprecher_id)
+    if not pfad.is_file():
+        raise SystemExit(f"Kein Korpus für {wahl.sprecher_id} unter {datenverzeichnis}.")
+
+    with Session(db.verbinde(pfad)) as korpus:
+        sprecher = korpus.get(Sprecher, wahl.sprecher_id)
+        if sprecher is None:
+            raise SystemExit(f"Kein Sprecher {wahl.sprecher_id} in {pfad}.")
+        befund = strategien.befund(datenverzeichnis, korpus, wahl.sprecher_id)
+        print(f"{befund.laeufe} Läufe ausgewertet, verglichen auf {befund.aufnahmen} Aufnahmen.\n")
+        for rang in befund.raenge:
+            print(f"  {zeile(rang)}")
+
+        beste, *uebrige = [rang.strategie for rang in befund.raenge if not rang.gesperrt]
+        try:
+            reihe = strategien.reihenfolge(
+                beste, uebrige[: wahl.folge], wahl.beste_mal, wahl.folge_mal
+            )
+        except ValueError as ursache:
+            raise SystemExit(str(ursache)) from ursache
+        print(f"\nReihenfolge ({len(reihe)}): " + " → ".join(s.code for s in reihe))
+        if wahl.zeigen:
+            return 0
+        try:
+            bestellt = auftraege.bestelle_reihe(
+                datenverzeichnis,
+                korpus,
+                [strategien.bestellung(s, wahl.sprecher_id, sprecher.sprache) for s in reihe],
+            )
+        except auftraege.Abgelehnt as ursache:
+            raise SystemExit(f"Abgelehnt: {ursache}") from ursache
+
+    print("\nBeauftragt:")
+    for lauf in bestellt:
+        print(f"  {lauf.job_id}  {laeufe.titel(lauf.auftrag)}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -31,7 +31,7 @@ PORT ?= $(if $(filter schreiben,$(APP)),8001,$(if $(filter lernen,$(APP)),8002,8
 FRONTEND     = apps/$(APP)/frontend
 NODE_MODULES = $(FRONTEND)/node_modules
 
-.PHONY: test dev backend frontend install migrate trainer train rerun release
+.PHONY: test dev backend frontend install migrate trainer train batch rerun release
 
 test:
 	uv run pytest
@@ -74,6 +74,12 @@ trainer:
 train:
 	@test -n "$(SPEAKER)" -a -n "$(RECIPE)" || (echo "Aufruf: make train SPEAKER=spr_… RECIPE=whisper_lora [MODELL=large-v3]" && exit 1)
 	uv run python scripts/trainieren.py $(SPEAKER) $(RECIPE) --grundmodell $(MODELL) $(ACHSEN)
+
+# Die beste Strategie und die nächstbesten nacheinander beauftragen, nach der
+# Trainingsgeschichte dieses Sprechers. ZEIGEN=1 beauftragt nichts.
+batch:
+	@test -n "$(SPEAKER)" || (echo "Aufruf: make batch SPEAKER=spr_… [FOLGE=5] [BESTE_MAL=2] [FOLGE_MAL=1] [ZEIGEN=1]" && exit 1)
+	uv run python scripts/batch.py $(SPEAKER) $(if $(FOLGE),--folge $(FOLGE)) $(if $(BESTE_MAL),--beste-mal $(BESTE_MAL)) $(if $(FOLGE_MAL),--folge-mal $(FOLGE_MAL)) $(if $(ZEIGEN),--zeigen)
 
 # Den Stand eines fertigen Laufs freigeben - wie der Knopf unter „Modelle".
 release:
