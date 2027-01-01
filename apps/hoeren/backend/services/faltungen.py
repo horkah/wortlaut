@@ -24,7 +24,7 @@ def zuordnung(db: Session, staemme: list[str]) -> dict[str, int]:
     """Die Faltung (ab 0) jedes der `staemme`."""
     gespeichert = {
         stamm: faltung
-        for stamm, faltung in db.execute(select(Faltung.stamm, Faltung.faltung)).tuples()
+        for stamm, faltung in db.execute(select(Faltung.stamm, Faltung.faltung))
     }
     ohne = [stamm for stamm in staemme if stamm not in gespeichert]
     nach_hash = dict(zip(ohne, laeufe.verteile(ohne), strict=True))

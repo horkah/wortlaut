@@ -80,7 +80,7 @@ def gueltige(sprecher: str) -> list[tuple[str, str, str]]:
                 .join(Vorlage, Vorlage.id == Aufnahme.prompt_id)
                 .where(Aufnahme.status == GUELTIG)
                 .order_by(*zuschnitt.reihenfolge())
-            ).tuples()
+            )
         ]
 
 
