@@ -53,8 +53,14 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 # `Seq2SeqTrainer.compute_loss` bekommt erst ab 4.46 das Argument
 # `num_items_in_batch`, auf das der gewichtete Verlust in `finetune.py`
 # eingestellt ist. `av` ist gedeckelt wie in pyproject.toml (Extra `asr`).
+#
+# torch steht hier noch einmal, in derselben Version wie oben: Verlangt ein
+# Paket ein neueres, nimmt pip eine ältere Fassung dieses Pakets, statt torch
+# gegen eines zu tauschen, dessen CUDA der Treiber des Wirts nicht kann
+# (docs/treiber-upgrade.md).
 RUN --mount=type=cache,target=/root/.cache/pip \
         pip install \
+        "torch==2.5.1" \
         "transformers>=4.46,<5" \
         "peft>=0.13" \
         "accelerate>=1.0" \
