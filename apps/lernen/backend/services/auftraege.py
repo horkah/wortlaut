@@ -81,7 +81,7 @@ class Auftrag:
         return laeufe.achse(self.achsen, feld)
 
 
-def _quelle_von(korpus: Session, probe: Probe) -> str:
+def quelle_von(korpus: Session, probe: Probe) -> str:
     """`vorlage` oder `korrektur` - woher der Text stammt, nicht die Aufnahme."""
     quelle = korpus.get(Textquelle, probe.vorlage.source_id)
     return "korrektur" if quelle is not None and quelle.art == "korrektur" else "vorlage"
@@ -171,7 +171,7 @@ def schreibe_manifest(
     gezaehlt = {str(faltung): 0 for faltung in range(laeufe.FALTUNGEN)}
     with ziel.open("w", encoding="utf-8") as datei:
         for probe in proben:
-            zeile = _manifestzeile(probe, _quelle_von(korpus, probe), sprecher_id, korrekturgewicht)
+            zeile = _manifestzeile(probe, quelle_von(korpus, probe), sprecher_id, korrekturgewicht)
             datei.write(json.dumps(zeile, ensure_ascii=False) + "\n")
             gezaehlt[str(probe.faltung)] += 1
         gezaehlt["gesamt"] = sum(gezaehlt.values())
@@ -270,12 +270,10 @@ class Abgelehnt(Exception):
         self.status = status
 
 
-def bestelle(datenverzeichnis: Path, korpus: Session, bestellung: Bestellung) -> laeufe.Lauf:
-    """Prüfen und beauftragen - eine Stelle für Oberfläche und Kommandozeile.
+def pruefe_wahl(bestellung: Bestellung) -> Auftrag:
+    """Ob es diese Wahl gibt und ob sie auf die Karte passt - ohne den Korpus anzusehen.
 
-    Geprüft wird alles, was sonst erst nach Stunden am Trainer scheiterte:
-    jede Achse, das Grundmodell, ob die Methode auf die Karte passt
-    (`Einstellungen.methoden_fuer`) und ob es für sechs Faltungen reicht.
+    Gibt den Auftrag zurück, jede Achse gesetzt; wirft `Abgelehnt`.
     """
     if unbekannt := sorted(set(bestellung.achsen) - set(laeufe.ACHSE)):
         raise Abgelehnt(400, f"Unbekannte Achse: {', '.join(unbekannt)}.")
@@ -319,6 +317,34 @@ def bestelle(datenverzeichnis: Path, korpus: Session, bestellung: Bestellung) ->
             f"{', '.join(erlaubte) or 'nichts'} trainieren - volles Feintuning sprengt "
             "ihren Speicher.",
         )
+    return Auftrag(
+        sprecher_id=bestellung.sprecher_id,
+        methode=bestellung.methode,
+        achsen=achsen,
+        basismodell=grundmodell,
+        # Für Whispers Sprachmarken und die Bewertung (`wortlaut/sprachen.py`).
+        sprache=bestellung.sprache,
+    )
+
+
+def bestelle(datenverzeichnis: Path, korpus: Session, bestellung: Bestellung) -> laeufe.Lauf:
+    """Prüfen und beauftragen - eine Stelle für Oberfläche und Kommandozeile.
+
+    Geprüft wird alles, was sonst erst nach Stunden am Trainer scheiterte:
+    jede Achse, das Grundmodell, ob die Methode auf die Karte passt
+    (`pruefe_wahl`) und ob es für sechs Faltungen reicht.
+    """
+    return bestelle_reihe(datenverzeichnis, korpus, [bestellung])[0]
+
+
+def bestelle_reihe(
+    datenverzeichnis: Path, korpus: Session, bestellungen: list[Bestellung]
+) -> list[laeufe.Lauf]:
+    """Mehrere Läufe in dieser Reihenfolge - alle geprüft, bevor der erste entsteht.
+
+    Alle sehen denselben Korpus und bleiben damit untereinander vergleichbar.
+    """
+    auftraege = [pruefe_wahl(bestellung) for bestellung in bestellungen]
     proben = aufteilung.proben(korpus)
     if not aufteilung.genug(proben):
         raise Abgelehnt(
@@ -328,26 +354,16 @@ def bestelle(datenverzeichnis: Path, korpus: Session, bestellung: Bestellung) ->
         )
 
     kern = None
-    if achsen["auswahl"] == laeufe.AUSWAHL_KERN:
+    if mit_kern := [a for a in auftraege if a.achse("auswahl") == laeufe.AUSWAHL_KERN]:
         try:
-            kern = kernauswahl.waehle(datenverzeichnis, korpus, bestellung.sprecher_id, proben)
+            kern = kernauswahl.waehle(datenverzeichnis, korpus, mit_kern[0].sprecher_id, proben)
         except kernauswahl.KeinKern as ursache:
             raise Abgelehnt(409, str(ursache)) from ursache
 
-    return beauftrage(
-        datenverzeichnis,
-        korpus,
-        proben,
-        Auftrag(
-            sprecher_id=bestellung.sprecher_id,
-            methode=bestellung.methode,
-            achsen=achsen,
-            basismodell=grundmodell,
-            # Für Whispers Sprachmarken und die Bewertung (`wortlaut/sprachen.py`).
-            sprache=bestellung.sprache,
-        ),
-        kernauswahl=kern,
-    )
+    return [
+        beauftrage(datenverzeichnis, korpus, proben, auftrag, kernauswahl=kern)
+        for auftrag in auftraege
+    ]
 
 
 def halte_an(datenverzeichnis: Path, job_id: str) -> bool:
