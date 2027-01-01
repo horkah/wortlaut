@@ -65,7 +65,8 @@ wortlaut/
 ├── Dockerfile                     # ein Abbild für alle drei Apps
 ├── compose.yaml
 ├── Makefile                       # test, dev, migrate, trainer, train, release, rerun
-├── pyproject.toml
+├── pyproject.toml                 # Abhängigkeiten aller Abbilder, Trainer inbegriffen
+├── uv.lock                        # und ihre genauen Fassungen
 ├── conftest.py                    # geteilte Testbausteine
 ├── .env.example
 │

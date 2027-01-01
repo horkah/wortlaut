@@ -82,7 +82,7 @@ der Maus darauf verweilt, liest, wie der Abschnitt darunter gemeint ist.
 
 ## Ausprobieren
 
-Python 3.12 mit [uv](https://docs.astral.sh/uv/), Node 20 oder neuer und
+Python 3.12 mit [uv](https://docs.astral.sh/uv/), Node 22 oder neuer und
 **ffmpeg im Pfad**. Ohne Grafikkarte läuft alles, nur langsamer.
 
 ```bash

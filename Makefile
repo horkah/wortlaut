@@ -59,12 +59,10 @@ migrate:
 	uv run python scripts/migrate.py
 
 # Der Läufer ohne Container - für die Entwicklung auf einer Maschine mit
-# Karte. Er braucht torch, transformers und peft; die stecken nicht in den
-# Abhängigkeiten dieses Projekts, sondern im Abbild unter
-# apps/lernen/training/. Wer hier trainieren will, installiert sie einmal von
-# Hand (siehe docs/betrieb.md).
+# Karte. torch, transformers und peft stehen in der Gruppe `training`
+# (pyproject.toml) und kommen beim ersten Aufruf nach - mehrere Gigabyte.
 trainer:
-	uv run python -m apps.lernen.training.laeufer
+	uv run --group training python -m apps.lernen.training.laeufer
 
 # Einen Lauf beauftragen - dieselbe Prüfung wie in der Oberfläche - und
 # Zustand und Protokoll mitlesen, bis er endet. Gerechnet wird im Läufer
@@ -91,4 +89,4 @@ release:
 # gescheiterter Auftrag gescheitert ist.
 rerun:
 	@test -n "$(JOB)" || (echo "Aufruf: make rerun JOB=job_01J8…" && exit 1)
-	uv run python -m apps.lernen.training.finetune data/snapshots/$(JOB)
+	uv run --group training python -m apps.lernen.training.finetune data/snapshots/$(JOB)
