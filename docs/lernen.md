@@ -388,6 +388,8 @@ nächstbesten. Mit den Vorgaben sind das sieben Trainings:
 | Beste Strategie | 2 mal | wie oft die beste drankommt |
 | Folgestrategien | 5 | wie viele der nächstbesten, ab 0 |
 | Jede davon | 1 mal | wie oft jede Folgestrategie drankommt |
+| Grundmodelle | alle | auf welchen gerechnet wird; eins bleibt immer |
+| Gleich oft | aus | ob sich die Folgestrategien gleichmäßig auf sie verteilen |
 
 Jede Wiederholung der Folgestrategien ist eine Runde, und jede Runde beginnt
 mit der besten. Was von deren Wiederholungen übrig ist, steht am Ende. Die
@@ -400,6 +402,24 @@ Folgestrategien:
 | 2 mal | 1 mal | `B 1 2 B` |
 | 2 mal | 2 mal | `B 1 2 B 1 2` |
 | 4 mal | 2 mal | `B 1 2 B 1 2 B B` |
+
+**Grundmodelle abwählen.** Ein abgewähltes fehlt im ganzen Batch: Die beste
+Strategie ist dann die beste auf den übrigen. Seine bisherigen Läufe zählen
+weiter mit, denn sie sagen auch etwas über die anderen Optionen.
+
+**Gleich oft** nimmt von jedem gewählten Grundmodell die besten Strategien,
+statt allein nach der Rangfolge zu gehen - sonst füllt ein Grundmodell, das
+überall vorn liegt, den Batch allein. Mit medium und large-v3 und acht
+Folgestrategien sind es von jedem vier. Geht es nicht auf, unterscheiden sich
+die Anzahlen um eins. Die Grundmodelle wechseln sich ab, das der besten
+Strategie zuletzt: Es ist mit ihr schon vertreten, und ein abgebrochener Batch
+bleibt ausgewogen. Gezählt werden die Folgestrategien; die beste kommt dazu. Die
+Rangfolge steht so lange nach Grundmodellen getrennt, der Abstand gilt weiter
+gegen die beste des Batches.
+
+Ist auf einem Grundmodell noch nichts gerechnet, beginnt es mit den Optionen der
+besten Strategie überhaupt - oder mit der Vorgabe, wo die nicht auf die Karte
+passen.
 
 **Warum die beste zweimal?** Zwei Läufe mit denselben Optionen auf denselben
 Aufnahmen zeigen, wie weit der Zufall allein trägt. Und ein einzelner guter Lauf
@@ -782,6 +802,7 @@ fragt man mit `sqlite3`.
 ```
 make train SPEAKER=spr_7f2a RECIPE=whisper_lora [MODELL=large-v3] [ACHSEN="dauer=geduldig"]
 make batch SPEAKER=spr_7f2a [FOLGE=5] [BESTE_MAL=2] [FOLGE_MAL=1] [GESAMT=1] [ZEIGEN=1]
+           [GRUNDMODELLE="medium large-v3"] [GLEICH_OFT=1]
 make release JOB=job_01J8…
 ```
 
@@ -791,7 +812,8 @@ Lauf endet; gerechnet wird im Läufer. Das Rezept (`training/rezepte/`) nennt
 die Methode, `MODELL` das Grundmodell, die übrigen Achsen stehen auf ihrer
 Vorgabe. `scripts/batch.py` druckt die Rangfolge und beauftragt den
 [Batch](#der-batch); mit `ZEIGEN=1` nur das erste, mit `GESAMT=1` nach dem
-[Gesamtwissen](#das-gesamtwissen). `scripts/freigeben.py` gibt den Stand eines Laufs frei wie der Knopf
+[Gesamtwissen](#das-gesamtwissen). `GRUNDMODELLE` nennt, worauf gerechnet wird,
+`GLEICH_OFT=1` verteilt die Folge gleichmäßig darauf. `scripts/freigeben.py` gibt den Stand eines Laufs frei wie der Knopf
 unter **Modelle** (`services/freigabe.py`). Im Betrieb alle im Container,
 siehe [Betrieb](betrieb.md#der-trainer).
 
@@ -809,6 +831,7 @@ POST   /lernen/api/laeufe/{id}/neustart     neu starten, ersetzt ihn     + X-Tra
 DELETE /lernen/api/laeufe/{id}              löschen, samt Stand          + X-Trainer-Key
 GET    /lernen/api/strategien               Rangfolge und Wirkung jeder Option
                                             ?gesamtwissen=true             + X-Trainer-Key
+                                            ?grundmodelle=<name>&gleich_oft=true
 POST   /lernen/api/batch                    mehrere Läufe nacheinander     + X-Trainer-Key
 GET    /lernen/api/modelle                  die Tafel
                                             ?intervall=aus|aufnahme&vergleich_mit=<ref>
