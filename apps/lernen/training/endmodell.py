@@ -149,7 +149,7 @@ def mittle(quellen: list[Path], ziel: Path) -> None:
     from safetensors.torch import save_file
 
     if not quellen:
-        raise RuntimeError("Keine Faltung taugt zum Mitteln.")
+        raise RuntimeError(f"{laeufe.KEINE_FALTUNG}.")
     ziel.mkdir(parents=True, exist_ok=True)
     erste = quellen[0]
     for datei in erste.iterdir():
@@ -246,7 +246,7 @@ def baue(
         bericht.sage(satz)
         _log.warning("%s - %s", verzeichnis.name, satz)
     if not behalten:
-        raise RuntimeError("Keine Faltung taugt zum Mitteln - jede ist ausgelassen.")
+        raise RuntimeError(f"{laeufe.KEINE_FALTUNG} - jede ist ausgelassen.")
 
     gewichte = verzeichnis / laeufe.GEWICHTE
     ziel = gewichte / _name_fuer(None)

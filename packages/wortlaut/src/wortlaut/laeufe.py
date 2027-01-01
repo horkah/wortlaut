@@ -102,6 +102,11 @@ VOLL = "full"
 LORA = "lora"
 METHODEN = (VOLL, LORA)
 
+# Womit ein Lauf scheitert, dessen Faltungen alle unbrauchbar sind
+# (`training/endmodell.py`): kein Fehler der Maschine, sondern ein Befund über
+# die gewählten Optionen - so liest ihn `services/strategien.py`.
+KEINE_FALTUNG = "Keine Faltung taugt zum Mitteln"
+
 
 # ── Grundmodelle ────────────────────────────────────────────────────────────
 #
