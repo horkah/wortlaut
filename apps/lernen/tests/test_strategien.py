@@ -441,6 +441,102 @@ class TestBefund:
         assert je_option["lora_rang", "64"].abstand is None
 
 
+class TestGrundmodelle:
+    """Der Batch nur auf einigen Grundmodellen, auf Wunsch auf jedem gleich oft."""
+
+    @pytest.fixture
+    def geschichte(self, rechne) -> None:
+        rechne(strategie(), 0.5)
+        rechne(strategie(MEDIUM), 0.3)
+        rechne(strategie(MEDIUM, kontext="vokabular"), 0.29)
+        rechne(strategie(MEDIUM, lora_ziele="decoder"), 0.9)
+        rechne(strategie(LARGE), 0.2)
+        rechne(strategie(LARGE, dauer="geduldig"), 0.19)
+
+    def test_abgewaehlte_kommen_nicht_vor_ihr_wissen_zaehlt(
+        self, datenverzeichnis, sprecher: str, sitzung: Session, geschichte
+    ) -> None:
+        alles = strategien.befund(datenverzeichnis, sitzung, sprecher)
+        ohne_large = strategien.befund(
+            datenverzeichnis, sitzung, sprecher, grundmodelle=[SMALL, MEDIUM]
+        )
+        assert alles.raenge[0].strategie.grundmodell == LARGE
+        assert ohne_large.raenge[0].strategie.grundmodell == MEDIUM
+        assert ohne_large.raenge[0].laeufe == 1
+        assert {r.strategie.grundmodell for r in ohne_large.raenge} == {SMALL, MEDIUM}
+        assert ohne_large.laeufe == alles.laeufe
+        assert ohne_large.wirkungen == alles.wirkungen
+
+    @pytest.mark.parametrize("gewaehlt", [[MEDIUM, LARGE], [SMALL, MEDIUM, LARGE], []])
+    def test_gleich_oft_bis_auf_einen_wo_immer_man_abschneidet(
+        self, datenverzeichnis, sprecher: str, sitzung: Session, geschichte, gewaehlt: list[str]
+    ) -> None:
+        befund = strategien.befund(
+            datenverzeichnis, sitzung, sprecher, grundmodelle=gewaehlt, gleich_oft=True
+        )
+        assert befund.folge_hoechstens == strategien.FOLGE_HOECHSTENS
+        folge = [r.strategie.grundmodell for r in befund.raenge[1:]]
+        for anzahl in range(strategien.FOLGE_HOECHSTENS + 1):
+            je = [folge[:anzahl].count(g) for g in gewaehlt or [SMALL, MEDIUM, LARGE]]
+            assert sum(je) == anzahl and max(je) - min(je) <= 1
+        assert len({r.strategie for r in befund.raenge}) == len(befund.raenge)
+
+    def test_gleich_oft_sind_es_die_besten_jedes_grundmodells(
+        self, datenverzeichnis, sprecher: str, sitzung: Session, geschichte
+    ) -> None:
+        beide = strategien.befund(
+            datenverzeichnis, sitzung, sprecher, grundmodelle=[MEDIUM, LARGE], gleich_oft=True
+        )
+        folge = [r.strategie for r in beide.raenge[1:9]]
+
+        def allein(grundmodell: str) -> list[Strategie]:
+            befund = strategien.befund(
+                datenverzeichnis, sitzung, sprecher, grundmodelle=[grundmodell]
+            )
+            return [r.strategie for r in befund.raenge]
+
+        large, medium = allein(LARGE), allein(MEDIUM)
+        assert beide.raenge[0].strategie == large[0]
+        assert [s for s in folge if s.grundmodell == MEDIUM] == medium[:4]
+        assert [s for s in folge if s.grundmodell == LARGE] == large[1:5]
+        # Was nur im Decoder lernte, hat bei Medium deutlich verloren.
+        assert strategie(MEDIUM, lora_ziele="decoder") not in folge
+
+    def test_nie_gerechnetes_grundmodell_erbt_die_besten_optionen(
+        self, datenverzeichnis, sprecher: str, sitzung: Session, rechne
+    ) -> None:
+        rechne(strategie(), 0.3)
+        rechne(strategie(dauer="geduldig"), 0.2)
+        befund = strategien.befund(datenverzeichnis, sitzung, sprecher, grundmodelle=[MEDIUM])
+        assert befund.raenge[0].strategie == strategie(MEDIUM, dauer="geduldig")
+        assert befund.raenge[0].laeufe == 0
+        beide = strategien.befund(
+            datenverzeichnis, sitzung, sprecher, grundmodelle=[SMALL, MEDIUM], gleich_oft=True
+        )
+        # Die beste ist eine gerechnete, auch wenn die Schätzung für Medium günstiger ist.
+        assert beide.raenge[0].strategie == strategie(dauer="geduldig")
+        assert beide.raenge[1].strategie == strategie(MEDIUM, dauer="geduldig")
+
+    def test_ohne_laeufe_steht_die_vorgabe_vorn(
+        self, datenverzeichnis, sprecher: str, sitzung: Session
+    ) -> None:
+        befund = strategien.befund(datenverzeichnis, sitzung, sprecher, gleich_oft=True)
+        assert befund.raenge[0].strategie == strategie()
+        assert {r.strategie for r in befund.raenge[1:3]} == {strategie(MEDIUM), strategie(LARGE)}
+
+    def test_ueber_die_api(self, klient, sitzung: Session, geschichte) -> None:
+        antwort = klient.get(
+            "/lernen/api/strategien",
+            params={"grundmodelle": [MEDIUM, LARGE], "gleich_oft": True},
+        ).json()
+        beste, *folge = [s for s in antwort["strategien"] if not s["gesperrt"]]
+        bestellt = klient.post("/lernen/api/batch", json={"beste": beste, "folge": folge[:8]})
+        assert bestellt.status_code == 201, bestellt.text
+        assert len(bestellt.json()) == 10
+        fremd = klient.get("/lernen/api/strategien", params={"grundmodelle": "x/y"})
+        assert fremd.status_code == 400
+
+
 def test_eine_lange_geschichte_ist_schnell_genug() -> None:
     import time
 

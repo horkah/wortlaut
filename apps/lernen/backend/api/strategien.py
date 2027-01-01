@@ -2,7 +2,9 @@
 
 * `GET  /lernen/api/strategien`  die Rangfolge und die Wirkung jeder Option;
                                  `?gesamtwissen=true` aus den Läufen aller
-                                 Sprecher - mit Trainerschlüssel.
+                                 Sprecher - mit Trainerschlüssel,
+                                 `?grundmodelle=…` (auch mehrfach) nur auf
+                                 diesen, `?gleich_oft=true` reihum.
 * `POST /lernen/api/batch`       mehrere Läufe nacheinander - mit Trainerschlüssel.
 
 Der Batch nennt seine Strategien selbst, statt sie hier noch einmal wählen zu
@@ -15,7 +17,7 @@ from __future__ import annotations
 import math
 from typing import Annotated, Self
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Query
 from pydantic import BaseModel, Field, model_validator
 from wortlaut import schluessel
 
@@ -79,7 +81,7 @@ class BatchVorgabe(BaseModel):
     folge_mal: int = strategien.FOLGE_MAL
     folge_anzahl: int = strategien.FOLGE_ANZAHL
     wiederholungen_hoechstens: int = strategien.WIEDERHOLUNGEN_HOECHSTENS
-    folge_hoechstens: int = strategien.FOLGE_HOECHSTENS
+    folge_hoechstens: int
 
 
 class BefundAntwort(BaseModel):
@@ -91,7 +93,7 @@ class BefundAntwort(BaseModel):
     # `null` im Gesamtwissen.
     aufnahmen: int | None
     gesamtwissen: bool
-    vorgabe: BatchVorgabe = BatchVorgabe()
+    vorgabe: BatchVorgabe
 
 
 def _gesamtwissen(
@@ -109,13 +111,25 @@ def befund(
     korpus: Korpus,
     sprecher: SprecherId,
     gesamtwissen: Annotated[bool, Depends(_gesamtwissen)],
+    grundmodelle: Annotated[list[str] | None, Query()] = None,
+    gleich_oft: bool = False,
 ) -> BefundAntwort:
     """Was die Läufe dieses Sprechers über die Optionen sagen - oder die aller.
 
     Aus dem Gesamtwissen gehen nur Codes, Anzahlen und Abstände hinaus, kein
     Hinweis darauf, von wem sie stammen.
     """
-    ergebnis = strategien.befund(einstellungen().data_dir, korpus, sprecher, gesamtwissen)
+    try:
+        ergebnis = strategien.befund(
+            einstellungen().data_dir,
+            korpus,
+            sprecher,
+            gesamtwissen=gesamtwissen,
+            grundmodelle=grundmodelle or (),
+            gleich_oft=gleich_oft,
+        )
+    except auftraege.Abgelehnt as ursache:
+        raise HTTPException(status_code=ursache.status, detail=str(ursache)) from ursache
     return BefundAntwort(
         strategien=[
             StrategieAntwort(
@@ -147,6 +161,7 @@ def befund(
         ohne_vergleich=ergebnis.ohne_vergleich,
         aufnahmen=ergebnis.aufnahmen,
         gesamtwissen=ergebnis.gesamtwissen,
+        vorgabe=BatchVorgabe(folge_hoechstens=ergebnis.folge_hoechstens),
     )
 
 

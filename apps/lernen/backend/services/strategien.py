@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import cached_property
@@ -599,6 +600,9 @@ class Befund:
     # Die beste zuerst, dann die übrigen in der Reihenfolge, in der sie in
     # einem Batch folgen; am Ende, was sich nicht bestellen lässt.
     raenge: list[Rang]
+    # Wie viele davon ein Batch höchstens als Folge nimmt. Sollen die
+    # Grundmodelle gleich oft drankommen, endet sie, wo einem der Stoff ausgeht.
+    folge_hoechstens: int
     wirkungen: list[Wirkung]
     # Wie viele Läufe eingingen und wie viele keinen Vergleich zuließen.
     laeufe: int
@@ -639,6 +643,7 @@ class _Sperre:
             return str(ursache)
         return self._kern if strategie.wahl["auswahl"] == laeufe.AUSWAHL_KERN else ""
 
+    @cached_property
     def wirkungslos(self) -> set[str]:
         """Die Achsen, an denen dieser Korpus nichts ändert: kein Text, den sie träfe."""
         datenverzeichnis, korpus, sprecher_id = self._ort
@@ -669,63 +674,160 @@ def _optionen(grundmodelle: list[str]) -> dict[str, tuple[str, ...]]:
     }
 
 
-def _neue(
-    modell: Modell, beste: Strategie, bekannt: set[Strategie], sperre: _Sperre
-) -> list[Strategie]:
-    """Nie gerechnete Strategien, die sich von der besten in einer Option unterscheiden.
+class _Reihung:
+    """Ordnet die Strategien eines Modells, alle oder nur die einiger Grundmodelle."""
 
-    Reihum je Achse eine, damit ein Batch nicht viermal dieselbe Frage stellt.
-    Zuerst, was nach dem günstigen Ende seines Bereichs am weitesten führen
-    könnte: Bei gleicher Erwartung lohnt der Lauf, über den man am wenigsten weiß.
-    """
-    je_achse: dict[str, list[tuple[float, str, Strategie]]] = {}
-    ohne = sperre.wirkungslos()
-    for feld, werte in _optionen(einstellungen().grundmodelle()).items():
-        if feld in ohne:
-            continue
-        for wert in werte:
-            neu = beste.mit(feld, wert)
-            if neu == beste or neu in bekannt or sperre(neu):
+    def __init__(self, modell: Modell, sperre: _Sperre) -> None:
+        self.modell = modell
+        self.sperre = sperre
+        self.je_strategie: dict[Strategie, list[Beleg]] = {}
+        for beleg in modell.belege:
+            self.je_strategie.setdefault(beleg.strategie, []).append(beleg)
+        self.gesperrt = {strategie: sperre(strategie) for strategie in self.je_strategie}
+        self.gerechnet = sorted(self.je_strategie, key=self.wert)
+        self.bestellbar = [s for s in self.gerechnet if not self.gesperrt[s]]
+
+    def wert(self, strategie: Strategie) -> tuple[float, str]:
+        return self.modell.schaetze(merkmale(strategie)).wert, strategie.code
+
+    def abstand(self, strategie: Strategie, beste: Strategie) -> Schaetzung:
+        return self.modell.schaetze(minus(merkmale(strategie), merkmale(beste)))
+
+    def beste(self, grundmodelle: list[str]) -> Strategie:
+        """Die beste gerechnete auf diesen Grundmodellen.
+
+        Ist auf keinem gerechnet, die Optionen der besten überhaupt - wo sie
+        nicht gehen oder es keine gibt, die Vorgabe.
+        """
+        for strategie in self.bestellbar:
+            if strategie.grundmodell in grundmodelle:
+                return strategie
+        if not self.bestellbar:
+            return _vorgabe().mit(GRUNDMODELL, grundmodelle[0])
+        uebertragen = [self.bestellbar[0].mit(GRUNDMODELL, g) for g in grundmodelle]
+        return min(
+            (s for s in uebertragen if not self.sperre(s)),
+            key=self.wert,
+            default=_vorgabe().mit(GRUNDMODELL, grundmodelle[0]),
+        )
+
+    def folge(self, beste: Strategie, grundmodelle: list[str]) -> list[Strategie]:
+        """Was auf die beste folgt: erst Bewährtes, dann Neues, dann, was schon deutlich verloren hat."""
+        bewaehrt = [s for s in self.bestellbar if s != beste and s.grundmodell in grundmodelle]
+        # Stabil sortiert: In beiden Hälften bleibt Bewährtes vor Neuem.
+        return sorted(
+            [*bewaehrt, *self._neue(beste, grundmodelle)],
+            key=lambda s: self.abstand(s, beste).unten > DEUTLICH,
+        )
+
+    def gleich_oft(self, grundmodelle: list[str]) -> tuple[Strategie, list[Strategie]]:
+        """Die beste und eine Folge, in der jedes Grundmodell gleich oft vorkommt.
+
+        Jedes Grundmodell hat seine eigene Reihenfolge, gemessen an seiner
+        eigenen besten, und sie kommen reihum dran. Wo immer man die Folge
+        abschneidet, unterscheiden sich die Anzahlen deshalb um höchstens eins.
+        Das Grundmodell der besten macht den Schluss jeder Runde: Es ist mit ihr
+        schon vertreten.
+        """
+        je_grundmodell = {g: self.beste([g]) for g in grundmodelle}
+        erste = [s for s in je_grundmodell.values() if not self.sperre(s)]
+        if not erste:
+            return self.beste(grundmodelle), []
+        if self.bestellbar:
+            erste.sort(key=lambda s: (s not in self.je_strategie, self.wert(s)))
+        beste, *andere = erste
+        runden = zip(
+            *([s, *self.folge(s, [s.grundmodell])] for s in andere),
+            self.folge(beste, [beste.grundmodell]),
+            strict=False,
+        )
+        return beste, [strategie for runde in runden for strategie in runde]
+
+    def _neue(self, beste: Strategie, grundmodelle: list[str]) -> list[Strategie]:
+        """Nie gerechnete Strategien, die sich von der besten in einer Option unterscheiden.
+
+        Reihum je Achse eine, damit ein Batch nicht viermal dieselbe Frage stellt.
+        Zuerst, was nach dem günstigen Ende seines Bereichs am weitesten führen
+        könnte: Bei gleicher Erwartung lohnt der Lauf, über den man am wenigsten weiß.
+        """
+        je_achse: dict[str, list[tuple[float, str, Strategie]]] = {}
+        ohne = self.sperre.wirkungslos
+        for feld, werte in _optionen(grundmodelle).items():
+            if feld in ohne:
                 continue
-            abstand = modell.schaetze(minus(merkmale(neu), merkmale(beste)))
-            je_achse.setdefault(feld, []).append((abstand.unten, neu.code, neu))
-    for liste in je_achse.values():
-        liste.sort(key=lambda eintrag: eintrag[:2])
-    runden = [
-        (runde, *eintrag)
-        for liste in je_achse.values()
-        for runde, eintrag in enumerate(liste)
-    ]
-    return [neu for *_, neu in sorted(runden, key=lambda e: e[:3])][:NEUE_HOECHSTENS]
+            for wert in werte:
+                neu = beste.mit(feld, wert)
+                if neu == beste or neu in self.je_strategie or self.sperre(neu):
+                    continue
+                je_achse.setdefault(feld, []).append(
+                    (self.abstand(neu, beste).unten, neu.code, neu)
+                )
+        for liste in je_achse.values():
+            liste.sort(key=lambda eintrag: eintrag[:2])
+        runden = [
+            (runde, *eintrag)
+            for liste in je_achse.values()
+            for runde, eintrag in enumerate(liste)
+        ]
+        return [neu for *_, neu in sorted(runden, key=lambda e: e[:3])][:NEUE_HOECHSTENS]
+
+
+def _gewaehlte(grundmodelle: Iterable[str]) -> list[str]:
+    """Die gewählten Grundmodelle in der Reihenfolge der Konfiguration; ohne Wahl alle."""
+    vorhanden = einstellungen().grundmodelle()
+    gewaehlt = set(grundmodelle)
+    if fremd := gewaehlt - set(vorhanden):
+        raise auftraege.Abgelehnt(
+            400,
+            f"Unbekanntes Grundmodell: {', '.join(sorted(fremd))}. Zur Wahl: {', '.join(vorhanden)}.",
+        )
+    return [g for g in vorhanden if g in gewaehlt] or vorhanden
 
 
 def befund(
-    datenverzeichnis: Path, korpus: Session, sprecher_id: str, gesamtwissen: bool = False
+    datenverzeichnis: Path,
+    korpus: Session,
+    sprecher_id: str,
+    gesamtwissen: bool = False,
+    grundmodelle: Iterable[str] = (),
+    gleich_oft: bool = False,
 ) -> Befund:
     """Die Auswertung für diesen Sprecher, aus seinen Läufen oder aus allen.
 
     Ohne Läufe steht vorn, womit „lernen" von selbst anfinge, und dahinter,
     was sich um eine Option davon unterscheidet. Was sich bestellen lässt,
     richtet sich immer nach diesem Sprecher.
+
+    `grundmodelle` schränkt die Rangfolge ein, nicht das Wissen dahinter: Auch
+    Läufe mit den übrigen sagen etwas über die Optionen. Mit `gleich_oft`
+    wechseln sich die Grundmodelle in der Folge ab.
     """
+    gewaehlt = _gewaehlte(grundmodelle)
     modell = Modell(
         alle_belege(datenverzeichnis) if gesamtwissen else belege(datenverzeichnis, sprecher_id)
     )
     sperre = _Sperre(datenverzeichnis, korpus, sprecher_id)
-
-    je_strategie: dict[Strategie, list[Beleg]] = {}
-    for beleg in modell.belege:
-        je_strategie.setdefault(beleg.strategie, []).append(beleg)
-    gesperrt = {strategie: sperre(strategie) for strategie in je_strategie}
-
-    def wert(strategie: Strategie) -> tuple[float, str]:
-        return modell.schaetze(merkmale(strategie)).wert, strategie.code
-
-    gerechnet = sorted(je_strategie, key=wert)
-    beste = next((s for s in gerechnet if not gesperrt[s]), None) or _vorgabe()
+    reihung = _Reihung(modell, sperre)
+    if gleich_oft:
+        beste, folge = reihung.gleich_oft(gewaehlt)
+    else:
+        beste = reihung.beste(gewaehlt)
+        folge = reihung.folge(beste, gewaehlt)
+    # Nicht mehr im Batch, aber gerechnet; am Ende, was sich nicht bestellen lässt.
+    # Ohne Einschränkung auch, was auf einem Grundmodell lief, das es nicht mehr gibt.
+    weitere = sorted(
+        (
+            s
+            for s in reihung.gerechnet
+            if s != beste
+            and s not in folge
+            and (s.grundmodell in gewaehlt or not grundmodelle)
+        ),
+        key=lambda s: bool(reihung.gesperrt[s]),
+    )
 
     def rang(strategie: Strategie) -> Rang:
-        eigene = je_strategie.get(strategie, [])
+        eigene = reihung.je_strategie.get(strategie, [])
         zeiten = [
             b.dauer_s * len(sperre.proben) / b.aufnahmen
             for b in eigene
@@ -735,25 +837,15 @@ def befund(
             strategie=strategie,
             laeufe=len(eigene),
             abstuerze=sum(b.abgestuerzt for b in eigene),
-            abstand=modell.schaetze(minus(merkmale(strategie), merkmale(beste))),
+            abstand=reihung.abstand(strategie, beste),
             wer=None if gesamtwissen else modell.wer(strategie),
             dauer_s=median(zeiten) if zeiten else None,
-            gesperrt=gesperrt.get(strategie, ""),
+            gesperrt=reihung.gesperrt.get(strategie, ""),
         )
 
-    uebrige = [rang(s) for s in gerechnet if s != beste]
-    neue = [rang(s) for s in _neue(modell, beste, set(je_strategie), sperre)]
-    offen = [r for r in uebrige if not r.gesperrt]
     return Befund(
-        raenge=[
-            rang(beste),
-            # Erst Bewährtes, dann Neues, dann, was schon deutlich verloren hat.
-            *(r for r in offen if not r.deutlich_schlechter),
-            *(r for r in neue if not r.deutlich_schlechter),
-            *(r for r in offen if r.deutlich_schlechter),
-            *(r for r in neue if r.deutlich_schlechter),
-            *(r for r in uebrige if r.gesperrt),
-        ],
+        raenge=[rang(s) for s in (beste, *folge, *weitere)],
+        folge_hoechstens=min(FOLGE_HOECHSTENS, len(folge)),
         wirkungen=_wirkungen(modell),
         laeufe=len(modell.belege),
         ohne_vergleich=len(modell.ohne_vergleich),
