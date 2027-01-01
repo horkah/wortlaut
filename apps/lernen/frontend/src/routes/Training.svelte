@@ -23,6 +23,7 @@
     starteNeu,
     laeufe as ladeLaeufe,
     type Befund,
+    type Befundwunsch,
     type Grundmodell,
     type Lauf,
     type Laufliste,
@@ -146,12 +147,35 @@
   const gesamt = $derived(darfTrainieren && gesamtGewaehlt);
   $effect(() => setzeGesamtwissen(gesamtGewaehlt));
 
+  // Welche Grundmodelle der Batch auslässt und ob sich die übrigen in der Folge
+  // abwechseln. Für ein einzelnes Training gilt beides nicht.
+  let abgewaehlt = $state<string[]>([]);
+  let gleichOft = $state(false);
+  const batchmodelle = $derived(
+    (daten?.grundmodelle ?? []).filter((modell) => modell.methoden.length),
+  );
+  // Als Text: So fragt der Effekt unten nur neu, wenn sich am Wunsch etwas ändert.
+  const wunsch = $derived.by(() => {
+    const grundmodelle = batchmodelle
+      .map((modell) => modell.schluessel)
+      .filter((schluessel) => !abgewaehlt.includes(schluessel));
+    const gefiltert = art === 'batch' && grundmodelle.length < batchmodelle.length;
+    return JSON.stringify({
+      gesamtwissen: gesamt,
+      grundmodelle: gefiltert ? grundmodelle : [],
+      gleichOft: art === 'batch' && gleichOft && grundmodelle.length > 1,
+    } satisfies Befundwunsch);
+  });
+
   // Was die Läufe über die Strategien sagen - neu geholt, sobald einer endet
   // oder Aufnahmen dazukommen, nicht im Takt der Liste.
   let geholt = $state<Befund | null>(null);
   // Fällt der Schlüssel weg, verschwindet das Gesamtwissen sofort, nicht erst
   // mit der nächsten Antwort.
   const befund = $derived(geholt?.gesamtwissen && !darfTrainieren ? null : geholt);
+  // Auf welchen Wunsch `geholt` antwortet - bis beides passt, wird kein Batch bestellt.
+  let geholtFuer = $state('');
+  const abwechselnd = $derived(!!geholtFuer && (JSON.parse(geholtFuer) as Befundwunsch).gleichOft);
   let befundFehler = $state('');
   let folgeAnzahl = $state(0);
   let folgeVorbelegt = false;
@@ -169,21 +193,23 @@
   );
   $effect(() => {
     if (!beendete) return;
-    const alle = gesamt;
+    const gefragt = wunsch;
+    const wie: Befundwunsch = JSON.parse(gefragt);
     const nummer = ++befundAnfrage;
-    ladeBefund(alle)
+    ladeBefund(wie)
       .then((neu) => {
         if (nummer !== befundAnfrage) return;
         if (!folgeVorbelegt) folgeAnzahl = neu.vorgabe.folge_anzahl;
         folgeVorbelegt = true;
         geholt = neu;
+        geholtFuer = gefragt;
         befundFehler = '';
       })
       .catch((ursache) => {
         if (nummer !== befundAnfrage) return;
         befundFehler = fehlertext(ursache);
         // Neben dem Schalter stünde sonst das Ergebnis der anderen Stellung.
-        if (geholt?.gesamtwissen !== alle) geholt = null;
+        if (geholt?.gesamtwissen !== wie.gesamtwissen) geholt = null;
       });
   });
 
@@ -321,7 +347,7 @@
   const anzahlGesamt = $derived(befund?.gesamtwissen ? befund.laeufe : gezaehlt.length);
 
   // Nur eine gerechnete ist die beste; ohne Lauf steht vorn bloß die Vorgabe.
-  const beste = $derived(befund?.strategien.find((strategie) => strategie.laeufe > 0));
+  const beste = $derived(befund?.strategien[0]?.laeufe ? befund.strategien[0] : undefined);
 
   const regler = $derived(
     achsen.flatMap(({ titel, feld, wahlen }): Regler[] =>
@@ -974,7 +1000,15 @@
         {/if}
       </div>
     {:else if befund}
-      <Batch {befund} bind:folgeAnzahl beauftragt={hole} />
+      <Batch
+        {befund}
+        grundmodelle={batchmodelle}
+        aktuell={geholtFuer === wunsch}
+        bind:folgeAnzahl
+        bind:abgewaehlt
+        bind:gleichOft
+        beauftragt={hole}
+      />
     {:else if !befundFehler}
       <p class="gedaempft">Wird geladen …</p>
     {/if}
@@ -998,7 +1032,8 @@
     {:else if befund && (befund.laeufe || art === 'batch')}
       <Rangfolge
         {befund}
-        gewaehlt={art === 'batch' ? folgeAnzahl : 0}
+        gewaehlt={art === 'batch' ? Math.min(folgeAnzahl, befund.vorgabe.folge_hoechstens) : 0}
+        jeGrundmodell={abwechselnd ? batchmodelle : null}
         uebernimm={art === 'einzeln' ? uebernimm : null}
       />
     {/if}

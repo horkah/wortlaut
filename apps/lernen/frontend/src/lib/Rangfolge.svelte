@@ -8,24 +8,40 @@
    * ein Batch mitnähme. `gewaehlt` hebt hervor, was im Batch steht.
    */
   import { erklaert } from '$ui/erklaerung';
-  import type { Befund, Strategie } from './api';
+  import type { Befund, Grundmodell, Strategie } from './api';
   import { bereichText, prozentText } from './befund';
 
   let {
     befund,
     gewaehlt,
+    jeGrundmodell = null,
     uebernimm = null,
   }: {
     befund: Befund;
     /** Wie viele Strategien nach der besten im Batch stehen. */
     gewaehlt: number;
+    /** Je Grundmodell ein eigener Abschnitt - wenn sie sich im Batch abwechseln. */
+    jeGrundmodell?: Grundmodell[] | null;
     /** Stellt die Optionen einer Strategie in der Bestellung ein; `null`, wo es keine gibt. */
     uebernimm?: ((strategie: Strategie) => void) | null;
   } = $props();
 
   const gezeigt = $derived(
-    befund.strategien.filter((strategie, stelle) => strategie.laeufe > 0 || stelle <= gewaehlt),
+    befund.strategien
+      .map((strategie, stelle) => ({ strategie, stelle }))
+      .filter(({ strategie, stelle }) => strategie.laeufe > 0 || stelle <= gewaehlt),
   );
+  // Das Grundmodell der besten zuerst.
+  const abschnitte = $derived.by(() => {
+    if (!jeGrundmodell) return [{ titel: '', zeilen: gezeigt }];
+    const namen = new Map(jeGrundmodell.map((modell) => [modell.schluessel, modell.name]));
+    return [...new Set(gezeigt.map(({ strategie }) => strategie.grundmodell))].map(
+      (schluessel) => ({
+        titel: namen.get(schluessel) ?? schluessel,
+        zeilen: gezeigt.filter(({ strategie }) => strategie.grundmodell === schluessel),
+      }),
+    );
+  });
 
   function herkunft(strategie: Strategie): string {
     if (!strategie.laeufe) return 'noch nie gerechnet';
@@ -67,49 +83,54 @@
         <th scope="col">Läufe</th>
       </tr>
     </thead>
-    <tbody>
-      {#each gezeigt as strategie, stelle (strategie.code)}
-        {@const beste = stelle === 0}
-        {@const dabei = stelle <= gewaehlt && !strategie.gesperrt}
-        <tr class:dabei class:beste class:hinten={strategie.deutlich_schlechter || strategie.gesperrt}>
-          <th scope="row">
-            {#if uebernimm && !strategie.gesperrt}
-              <button
-                type="button"
-                class="code"
-                title="Diese Optionen oben einstellen"
-                onclick={() => uebernimm(strategie)}>{strategie.code}</button
-              >
-            {:else}
-              <code>{strategie.code}</code>
-            {/if}
-          </th>
-          {#if !befund.gesamtwissen}
-            <td class="zahl"
-              >{strategie.wer === null ? '–' : strategie.wer.toFixed(3).replace('.', ',')}</td
-            >
-          {/if}
-          <td class="zahl">
-            {#if beste}
-              die beste
-            {:else}
-              <span title={bereichText(strategie.abstand)}>
-                {prozentText(strategie.abstand.wert)}
-                <small class="gedaempft"
-                  >[{prozentText(strategie.abstand.unten)}; {prozentText(
-                    strategie.abstand.oben,
-                  )}]</small
+    {#each abschnitte as { titel, zeilen } (titel)}
+      <tbody>
+        {#if titel}
+          <tr><th scope="rowgroup" colspan={befund.gesamtwissen ? 3 : 4} class="abschnitt">{titel}</th></tr>
+        {/if}
+        {#each zeilen as { strategie, stelle } (strategie.code)}
+          {@const beste = stelle === 0}
+          {@const dabei = stelle <= gewaehlt && !strategie.gesperrt}
+          <tr class:dabei class:beste class:hinten={strategie.deutlich_schlechter || strategie.gesperrt}>
+            <th scope="row">
+              {#if uebernimm && !strategie.gesperrt}
+                <button
+                  type="button"
+                  class="code"
+                  title="Diese Optionen oben einstellen"
+                  onclick={() => uebernimm(strategie)}>{strategie.code}</button
                 >
-              </span>
+              {:else}
+                <code>{strategie.code}</code>
+              {/if}
+            </th>
+            {#if !befund.gesamtwissen}
+              <td class="zahl"
+                >{strategie.wer === null ? '–' : strategie.wer.toFixed(3).replace('.', ',')}</td
+              >
             {/if}
-          </td>
-          <td>
-            {herkunft(strategie)}
-            {#if strategie.gesperrt}<small class="gedaempft sperre">{strategie.gesperrt}</small>{/if}
-          </td>
-        </tr>
-      {/each}
-    </tbody>
+            <td class="zahl">
+              {#if beste}
+                die beste
+              {:else}
+                <span title={bereichText(strategie.abstand)}>
+                  {prozentText(strategie.abstand.wert)}
+                  <small class="gedaempft"
+                    >[{prozentText(strategie.abstand.unten)}; {prozentText(
+                      strategie.abstand.oben,
+                    )}]</small
+                  >
+                </span>
+              {/if}
+            </td>
+            <td>
+              {herkunft(strategie)}
+              {#if strategie.gesperrt}<small class="gedaempft sperre">{strategie.gesperrt}</small>{/if}
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    {/each}
   </table>
 </div>
 {#if befund.laeufe}
@@ -174,6 +195,11 @@
       font-size: 0.8rem;
     }
 
+    /* Lange Codes brechen am Bindestrich um. */
+    tbody th {
+      white-space: normal;
+    }
+
     .zahl small {
       display: block;
       white-space: normal;
@@ -192,6 +218,12 @@
   .beste th,
   .beste td {
     font-weight: 600;
+  }
+
+  tbody .abschnitt {
+    padding-top: 0.9rem;
+    font-weight: 600;
+    color: var(--gedaempft);
   }
 
   .hinten {

@@ -439,11 +439,24 @@ export type Befund = {
   };
 };
 
-/** Aus den eigenen Läufen, oder mit Trainerschlüssel aus allen. */
-export const befund = (gesamtwissen = false) =>
-  gesamtwissen
-    ? anfrage<Befund>('/strategien?gesamtwissen=true', { headers: mitSchluessel(['trainer']) })
-    : anfrage<Befund>('/strategien');
+export type Befundwunsch = {
+  /** Aus allen Läufen statt nur aus den eigenen - mit Trainerschlüssel. */
+  gesamtwissen: boolean;
+  /** Nur Strategien auf diesen Grundmodellen; leer: auf allen. */
+  grundmodelle: string[];
+  /** In der Folge wechseln sich die Grundmodelle ab. */
+  gleichOft: boolean;
+};
+
+export function befund({ gesamtwissen, grundmodelle, gleichOft }: Befundwunsch): Promise<Befund> {
+  const fragen = new URLSearchParams(grundmodelle.map((eins) => ['grundmodelle', eins]));
+  if (gleichOft) fragen.set('gleich_oft', 'true');
+  if (gesamtwissen) fragen.set('gesamtwissen', 'true');
+  return anfrage<Befund>(
+    `/strategien${fragen.size ? `?${fragen}` : ''}`,
+    gesamtwissen ? { headers: mitSchluessel(['trainer']) } : {},
+  );
+}
 
 /** Mehrere Läufe nacheinander: Jede Runde der Folge beginnt mit der besten, ihr Rest steht am Ende. */
 export const beauftrageBatch = (batch: {

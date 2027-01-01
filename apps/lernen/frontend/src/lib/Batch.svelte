@@ -8,17 +8,28 @@
    */
   import { fehlertext } from '$ui/api';
   import { erklaert } from '$ui/erklaerung';
-  import { beauftrageBatch, type Befund } from './api';
+  import { beauftrageBatch, type Befund, type Grundmodell, type Strategie } from './api';
   import { alsBestellung, reihenfolge } from './befund';
 
   let {
     befund,
+    grundmodelle,
+    aktuell,
     folgeAnzahl = $bindable(),
+    abgewaehlt = $bindable(),
+    gleichOft = $bindable(),
     beauftragt,
   }: {
     befund: Befund;
     /** Wie viele Folgestrategien; die Rangfolge darunter hebt dieselben hervor. */
     folgeAnzahl: number;
+    /** Die trainierbaren Grundmodelle. */
+    grundmodelle: Grundmodell[];
+    /** Ob `befund` schon zur Auswahl der Grundmodelle passt. */
+    aktuell: boolean;
+    /** Welche der Batch auslässt. Die Auswahl trifft der Server, mit der Rangfolge. */
+    abgewaehlt: string[];
+    gleichOft: boolean;
     /** Nach dem Bestellen: die Liste der Läufe neu holen. */
     beauftragt: () => Promise<void>;
   } = $props();
@@ -62,13 +73,25 @@
     [folgeAnzahl, folgeMal, besteMal] = [anzahl, je, mal];
   }
 
-  // Wie lange es dauert, nach den bisherigen Läufen. Was nie gerechnet wurde,
-  // zählt wie die beste; ohne jede Zeit steht nichts da.
-  const stunden = $derived(
-    beste.dauer_s === null
-      ? null
-      : reihe.reduce((summe, eine) => summe + (eine.dauer_s ?? beste.dauer_s ?? 0), 0) / 3600,
+  const uebrig = $derived(
+    grundmodelle.filter((modell) => !abgewaehlt.includes(modell.schluessel)).length,
   );
+  function schalte(schluessel: string) {
+    abgewaehlt = abgewaehlt.includes(schluessel)
+      ? abgewaehlt.filter((eins) => eins !== schluessel)
+      : [...abgewaehlt, schluessel];
+  }
+
+  // Wie lange es dauert, nach den bisherigen Läufen. Was nie gerechnet wurde,
+  // zählt wie die bestplatzierte Strategie auf demselben Grundmodell mit einer
+  // Zeit; gibt es für eines keine, steht nichts da.
+  const dauerVon = (strategie: Strategie): number =>
+    strategie.dauer_s ??
+    befund.strategien.find(
+      (andere) => andere.grundmodell === strategie.grundmodell && andere.dauer_s !== null,
+    )?.dauer_s ??
+    NaN;
+  const stunden = $derived(reihe.reduce((summe, eine) => summe + dauerVon(eine), 0) / 3600);
 
   async function bestelle() {
     bestellt = true;
@@ -136,6 +159,35 @@
   </label>
 </div>
 
+{#if grundmodelle.length > 1}
+  <div class="modelle" role="group" aria-label="Grundmodelle">
+    <span
+      class="titel"
+      use:erklaert={'Auf welchen Grundmodellen der Batch rechnet. Ein abgewähltes fehlt auch als beste Strategie; seine bisherigen Läufe sagen weiter etwas über die übrigen Optionen.'}
+      >Grundmodelle</span
+    >
+    {#each grundmodelle as modell (modell.schluessel)}
+      {@const an = !abgewaehlt.includes(modell.schluessel)}
+      <label>
+        <input
+          type="checkbox"
+          checked={an}
+          disabled={an && uebrig === 1}
+          onchange={() => schalte(modell.schluessel)}
+        />
+        {modell.name} <code>{modell.code}</code>
+      </label>
+    {/each}
+    <label
+      class="gleich"
+      use:erklaert={'An: Die Folgestrategien verteilen sich gleichmäßig auf die gewählten Grundmodelle, von jedem die besten; die Anzahlen unterscheiden sich höchstens um eins. Aus: Es zählt allein die Rangfolge.'}
+    >
+      Gleich oft
+      <input type="checkbox" role="switch" bind:checked={gleichOft} disabled={uebrig === 1} />
+    </label>
+  </div>
+{/if}
+
 <ol class="reihe-laeufe" aria-label="Reihenfolge der Trainings">
   {#each reihe as strategie, stelle (stelle)}
     <li class:beste={strategie === beste}><code>{strategie.code}</code></li>
@@ -147,10 +199,10 @@
 {/if}
 
 <div class="reihe">
-  <button class="knopf haupt" onclick={bestelle} disabled={bestellt}>
+  <button class="knopf haupt" onclick={bestelle} disabled={bestellt || !aktuell}>
     {reihe.length === 1 ? '1 Training' : `${reihe.length} Trainings`} beauftragen
   </button>
-  {#if stunden !== null}
+  {#if !Number.isNaN(stunden)}
     <span class="gedaempft">
       etwa {stunden < 1.5 ? `${Math.round(stunden * 60)} Minuten` : `${Math.round(stunden)} Stunden`}
     </span>
@@ -164,7 +216,40 @@
     gap: 0.8rem 2rem;
   }
 
-  label {
+  .modelle {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 1.2rem;
+    margin-top: 1rem;
+    font-size: 0.9rem;
+  }
+
+  .modelle .titel {
+    flex-basis: 100%;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--gedaempft);
+  }
+
+  .modelle label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0;
+    cursor: pointer;
+  }
+
+  .modelle code {
+    color: var(--akzent);
+    font-size: 0.85em;
+  }
+
+  .modelle .gleich {
+    margin-left: auto;
+  }
+
+  .felder label {
     display: flex;
     flex-direction: column;
     gap: 0.3rem;
@@ -173,7 +258,7 @@
     color: var(--gedaempft);
   }
 
-  label input {
+  .felder input {
     width: 4.5rem;
     font-weight: 400;
   }
