@@ -40,7 +40,7 @@ from typing import Any
 
 from wortlaut import corpus, db, kartenplan, laeufe, registry
 
-from apps.lernen.backend.config import sprecher_relpfad
+from apps.lernen.backend.config import LERNEN, sprecher_relpfad
 
 REGISTER = "register.sqlite"
 MIGRATIONEN = Path(__file__).resolve().parents[1] / "db" / "migrations"
@@ -88,6 +88,13 @@ _BIBLIOTHEKEN = (
 
 def pfad(datenverzeichnis: Path, sprecher_id: str) -> Path:
     return datenverzeichnis / sprecher_relpfad(sprecher_id) / REGISTER
+
+
+def sprecher(datenverzeichnis: Path) -> list[str]:
+    """Die Kennungen aller Sprecher mit einem Register."""
+    return sorted(
+        datei.parent.name for datei in (datenverzeichnis / LERNEN).glob(f"*/{REGISTER}")
+    )
 
 
 @contextmanager

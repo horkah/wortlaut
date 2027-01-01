@@ -1,6 +1,8 @@
 """Die Auswertung der Trainingsgeschichte und der Batch, der auf ihr aufbaut.
 
-* `GET  /lernen/api/strategien`  die Rangfolge und die Wirkung jeder Option.
+* `GET  /lernen/api/strategien`  die Rangfolge und die Wirkung jeder Option;
+                                 `?gesamtwissen=true` aus den Läufen aller
+                                 Sprecher - mit Trainerschlüssel.
 * `POST /lernen/api/batch`       mehrere Läufe nacheinander - mit Trainerschlüssel.
 
 Der Batch nennt seine Strategien selbst, statt sie hier noch einmal wählen zu
@@ -11,10 +13,11 @@ Lauf fertig wurde und die Rangfolge verschob.
 from __future__ import annotations
 
 import math
-from typing import Self
+from typing import Annotated, Self
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, Field, model_validator
+from wortlaut import schluessel
 
 from ..config import einstellungen
 from ..deps import Korpus, Sprache, SprecherId
@@ -53,7 +56,7 @@ class StrategieAntwort(Achsenfelder):
     # Gegen die beste.
     abstand: AbstandAntwort
     deutlich_schlechter: bool
-    # Die erwartete WER auf den verglichenen Aufnahmen; `null` ohne Lauf.
+    # Die erwartete WER auf den verglichenen Aufnahmen; `null` ohne Lauf und im Gesamtwissen.
     wer: float | None
     dauer_s: float | None
     # Warum sie sich nicht bestellen lässt; leer, wenn doch.
@@ -85,14 +88,34 @@ class BefundAntwort(BaseModel):
     wirkungen: list[WirkungAntwort]
     laeufe: int
     ohne_vergleich: int
-    aufnahmen: int
+    # `null` im Gesamtwissen.
+    aufnahmen: int | None
+    gesamtwissen: bool
     vorgabe: BatchVorgabe = BatchVorgabe()
 
 
+def _gesamtwissen(
+    gesamtwissen: bool = False,
+    vorgelegt: Annotated[str | None, Header(alias=schluessel.TRAINER.kopf)] = None,
+) -> bool:
+    """Ob alle Läufe zählen sollen. Das sieht nur, wer den Trainerschlüssel hat."""
+    if gesamtwissen:
+        pruefe_trainerschluessel(vorgelegt)
+    return gesamtwissen
+
+
 @router.get("/strategien", response_model=BefundAntwort)
-def befund(korpus: Korpus, sprecher: SprecherId) -> BefundAntwort:
-    """Was die Läufe dieses Sprechers über die Optionen sagen."""
-    ergebnis = strategien.befund(einstellungen().data_dir, korpus, sprecher)
+def befund(
+    korpus: Korpus,
+    sprecher: SprecherId,
+    gesamtwissen: Annotated[bool, Depends(_gesamtwissen)],
+) -> BefundAntwort:
+    """Was die Läufe dieses Sprechers über die Optionen sagen - oder die aller.
+
+    Aus dem Gesamtwissen gehen nur Codes, Anzahlen und Abstände hinaus, kein
+    Hinweis darauf, von wem sie stammen.
+    """
+    ergebnis = strategien.befund(einstellungen().data_dir, korpus, sprecher, gesamtwissen)
     return BefundAntwort(
         strategien=[
             StrategieAntwort(
@@ -123,6 +146,7 @@ def befund(korpus: Korpus, sprecher: SprecherId) -> BefundAntwort:
         laeufe=ergebnis.laeufe,
         ohne_vergleich=ergebnis.ohne_vergleich,
         aufnahmen=ergebnis.aufnahmen,
+        gesamtwissen=ergebnis.gesamtwissen,
     )
 
 

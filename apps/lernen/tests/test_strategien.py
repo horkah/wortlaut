@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy.orm import Session
 from wortlaut import corpus, db, laeufe, registry
 
+from apps.hoeren.backend.services import loeschung
 from apps.lernen.backend.services import auftraege, register, strategien
 from apps.lernen.backend.services.strategien import Beleg, Modell, Strategie, merkmale, minus
 
@@ -28,6 +29,7 @@ def beleg(
     *,
     aufnahmen: range = range(200),
     abgestuerzt: int = 0,
+    stimme: int = 0,
 ) -> Beleg:
     """Ein Lauf, der `faktor` mal so viele Fehler macht wie das Maß der Aufnahmen."""
     wuerfel = random.Random(nummer)
@@ -45,6 +47,7 @@ def beleg(
             for i in aufnahmen
         },
         abgestuerzt=abgestuerzt,
+        stimme=stimme,
     )
 
 
@@ -121,6 +124,49 @@ class TestModell:
         assert math.isfinite(modell.schaetze(merkmale(strategie())).wert)
 
 
+class TestMehrereStimmen:
+    def test_jede_stimme_hat_ihren_eigenen_bezug(self) -> None:
+        """Wer überhaupt mehr Fehler macht, rückt keine Option in ein schlechtes Licht."""
+        encoder = strategie(lora_ziele="encoder")
+        modell = Modell(
+            [
+                beleg(1, strategie(), 1.0),
+                beleg(2, encoder, 0.8),
+                beleg(3, strategie(), 3.0, stimme=1, aufnahmen=range(500, 700)),
+                beleg(4, encoder, 2.4, stimme=1, aufnahmen=range(500, 700)),
+            ]
+        )
+        assert abstand(modell, encoder, strategie()).wert == pytest.approx(math.log(0.8), abs=0.08)
+        assert not modell.ohne_vergleich
+
+    def test_widerspruch_zwischen_stimmen_macht_unsicher(self) -> None:
+        encoder = strategie(lora_ziele="encoder")
+
+        def modell(zweite: float) -> Modell:
+            return Modell(
+                [
+                    beleg(1, strategie(), 1.0),
+                    beleg(2, encoder, 0.85),
+                    beleg(3, strategie(), 1.0, stimme=1),
+                    beleg(4, encoder, zweite, stimme=1),
+                ]
+            )
+
+        uneins = abstand(modell(1.17), encoder, strategie())
+        assert uneins.unten < 0 < uneins.oben
+        assert abs(uneins.wert) < abs(abstand(modell(0.85), encoder, strategie()).wert)
+
+    def test_was_ueber_alle_gilt_ist_unsicherer_als_bei_einer_stimme(self) -> None:
+        """Vier Läufe einer Stimme sagen über sie mehr als je zwei von zweien über alle."""
+        rang = strategie(lora_ziele="encoder")
+        einer = [beleg(i, (strategie(), rang)[i % 2], 1.0) for i in range(4)]
+        zwei = [beleg(i, (strategie(), rang)[i % 2], 1.0, stimme=i // 2) for i in range(4)]
+        assert (
+            abstand(Modell(zwei), rang, strategie()).fehler
+            > abstand(Modell(einer), rang, strategie()).fehler
+        )
+
+
 # ── Mit Korpus, Register und Laufverzeichnissen ─────────────────────────────
 
 
@@ -168,6 +214,108 @@ def rechne(datenverzeichnis: Path, sprecher: str, sitzung: Session):
         return lauf.job_id
 
     return einer
+
+
+@pytest.fixture
+def andere_stimme(datenverzeichnis: Path):
+    """Ein zweiter Sprecher, von dem nur das Register geblieben ist."""
+
+    def traegt_bei(*laeufe_: tuple[Strategie, float]) -> None:
+        with register.oeffne(datenverzeichnis, "spr_ANDERE") as buch:
+            for nummer, (was, wer) in enumerate(laeufe_):
+                job_id = f"job_ANDERE_{nummer}"
+                buch.execute(
+                    "INSERT INTO laeufe (job_id, sprecher_id, titel, status, auftrag, zustand,"
+                    " protokoll, eingetragen, aktualisiert)"
+                    " VALUES (?, 'spr_ANDERE', 'x', 'fertig', ?, ?, 'Geheimes Protokoll', '', '')",
+                    (
+                        job_id,
+                        json.dumps(
+                            {
+                                "basismodell": was.grundmodell,
+                                "methode": was.methode,
+                                **was.wahl,
+                                "aufnahmen": 24,
+                            }
+                        ),
+                        json.dumps(
+                            {
+                                "status": "fertig",
+                                "begonnen": "2026-12-01T10:00:00+00:00",
+                                "beendet": "2026-12-01T14:00:00+00:00",
+                            }
+                        ),
+                    ),
+                )
+                buch.executemany(
+                    "INSERT INTO messungen (job_id, herkunft, nummer, faltung, recording_id,"
+                    " text, wer) VALUES (?, 'faltung', ?, ?, ?, 'Geheimer Satz', ?)",
+                    [
+                        (job_id, i, i % 6, f"rec_ANDERE_{i}", wer * (1 + 0.02 * (i % 3)))
+                        for i in range(24)
+                    ],
+                )
+
+    return traegt_bei
+
+
+class TestGesamtwissen:
+    def test_zaehlt_alle_laeufe_das_eigene_nur_die_eigenen(
+        self, datenverzeichnis, sprecher: str, sitzung: Session, rechne, andere_stimme
+    ) -> None:
+        rechne(strategie(), 0.2)
+        andere_stimme((strategie(), 0.6), (strategie(MEDIUM), 0.4))
+        eigenes = strategien.befund(datenverzeichnis, sitzung, sprecher)
+        gesamt = strategien.befund(datenverzeichnis, sitzung, sprecher, gesamtwissen=True)
+        assert (eigenes.laeufe, gesamt.laeufe) == (1, 3)
+        assert eigenes.raenge[0].strategie == strategie()
+        assert gesamt.raenge[0].strategie == strategie(MEDIUM)
+        assert next(r for r in gesamt.raenge if r.strategie == strategie()).laeufe == 2
+        medium = next(w for w in gesamt.wirkungen if w.wert == MEDIUM)
+        assert medium.laeufe == 1 and medium.abstand is not None
+        assert next(w for w in eigenes.wirkungen if w.wert == MEDIUM).abstand is None
+
+    def test_hilft_einem_sprecher_ohne_eigene_laeufe(
+        self, datenverzeichnis, sprecher: str, sitzung: Session, andere_stimme
+    ) -> None:
+        encoder = strategie(MEDIUM, lora_ziele="encoder")
+        andere_stimme((strategie(MEDIUM), 0.5), (encoder, 0.4))
+        gesamt = strategien.befund(datenverzeichnis, sitzung, sprecher, gesamtwissen=True)
+        assert gesamt.raenge[0].strategie == encoder
+        # Vier Stunden auf 24 Aufnahmen sind zwei auf den zwölf von hier.
+        assert gesamt.raenge[0].dauer_s == pytest.approx(7200)
+
+    def test_ein_geloeschter_sprecher_hinterlaesst_nichts(
+        self, datenverzeichnis, sprecher: str, sitzung: Session, andere_stimme
+    ) -> None:
+        andere_stimme((strategie(MEDIUM), 0.5))
+        loeschung.loesche(datenverzeichnis, "spr_ANDERE")
+        gesamt = strategien.befund(datenverzeichnis, sitzung, sprecher, gesamtwissen=True)
+        assert gesamt.laeufe == 0
+
+    def test_verraet_nicht_woher_es_stammt(
+        self, klient, sitzung: Session, andere_stimme, rechne
+    ) -> None:
+        rechne(strategie(), 0.2)
+        andere_stimme((strategie(MEDIUM), 0.5))
+        antwort = klient.get("/lernen/api/strategien", params={"gesamtwissen": True})
+        assert antwort.status_code == 200
+        for verraeterisch in ("ANDERE", "Geheim", "rec_", "job_", "spr_", "Testperson"):
+            assert verraeterisch not in antwort.text
+        inhalt = antwort.json()
+        assert inhalt["gesamtwissen"] and inhalt["laeufe"] == 2
+        # Auch nicht, auf wie vielen Aufnahmen und wie gut eine andere Stimme verstanden wird.
+        assert inhalt["aufnahmen"] is None
+        assert all(eintrag["wer"] is None for eintrag in inhalt["strategien"])
+
+    def test_nur_mit_trainerschluessel(self, klient, sitzung: Session) -> None:
+        for schluessel in ("", "daneben"):
+            kopf = {"X-Trainer-Key": schluessel}
+            assert klient.get("/lernen/api/strategien", headers=kopf).status_code == 200
+            gesamt = klient.get(
+                "/lernen/api/strategien", params={"gesamtwissen": True}, headers=kopf
+            )
+            assert gesamt.status_code == 401
 
 
 class TestBefund:

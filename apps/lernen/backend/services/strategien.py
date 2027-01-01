@@ -1,10 +1,17 @@
 """Welche Strategie diesem Menschen bisher am meisten gebracht hat - und was als Nächstes lohnt.
 
 Eine **Strategie** ist alles, was sich bestellen lässt: Grundmodell, Methode und
-jede Achse. Welche gut ist, hängt am Menschen; deshalb zählen hier nur die
-Läufe dieses einen Sprechers. Gelesen wird das Register
+jede Achse. Welche gut ist, hängt am Menschen; deshalb zählen hier von sich aus
+nur die Läufe dieses einen Sprechers. Gelesen wird das Register
 (`services/register.py`), denn es kennt auch gelöschte Läufe; was dort fehlt,
 kommt aus dem Laufverzeichnis.
+
+**Das Gesamtwissen** nimmt die Läufe aller Sprecher zusammen. Jeder Lauf wird
+weiter nur mit Läufen derselben Stimme verglichen; gemeinsam ist erst, was
+daraus über die Optionen folgt. Wie verschieden eine Option von Stimme zu Stimme
+wirkt, geht in den Bereich ein. Heraus kommen Codes, Anzahlen und Abstände -
+nie, von wem sie stammen, auch nicht, von wie vielen. Gespeichert wird nichts:
+Ist ein Sprecher gelöscht, fehlt er beim nächsten Aufruf.
 
 **Das Maß ist ein Verhältnis.** Jeder Lauf wird mit einem Bezugslauf
 verglichen, auf den Aufnahmen, die beide gemessen haben:
@@ -63,7 +70,11 @@ SPIELRAUM_SONST = 0.03
 SPIELRAUM_EIGEN = 0.03
 # Je e-Faches an Aufnahmen. Ohne Richtung: Ob mehr Aufnahmen helfen, sagen die Läufe.
 SPIELRAUM_DATEN = 0.15
-# Das Niveau insgesamt - weit genug, um nichts vorzugeben.
+# Wie weit eine Option bei einer Stimme von ihrer Wirkung über alle abweicht, als
+# Anteil ihres Spielraums. Nur im Gesamtwissen: „Nur Encoder" half dem einen
+# Sprecher des Wirkungsberichts und schadete dem anderen.
+ABWEICHUNG_ANTEIL = 0.7
+# Das Niveau einer Stimme - weit genug, um nichts vorzugeben.
 SPIELRAUM_NIVEAU = 1.0
 
 # Nur was dort bei beiden Sprechern oder mit großem Abstand belegt ist: ein
@@ -196,6 +207,8 @@ class Beleg:
     # Aufnahme → WER, aus der Faltung, die sie nicht kannte; ohne abgestürzte.
     wer: dict[str, float] = field(default_factory=dict)
     abgestuerzt: int = 0
+    # Welche Läufe von derselben Stimme sind - eine laufende Nummer, keine Kennung.
+    stimme: int = 0
 
 
 def _dauer(von: Any, bis: Any) -> float | None:
@@ -244,8 +257,18 @@ def _beleg(
     )
 
 
-def belege(datenverzeichnis: Path, sprecher_id: str) -> list[Beleg]:
-    """Alle aussagekräftigen Läufe dieses Sprechers, älteste zuerst."""
+def belege(
+    datenverzeichnis: Path,
+    sprecher_id: str,
+    stimme: int = 0,
+    vorhandene: list[laeufe.Lauf] | None = None,
+) -> list[Beleg]:
+    """Alle aussagekräftigen Läufe dieses Sprechers, älteste zuerst.
+
+    `vorhandene` sind seine Laufverzeichnisse, wenn der Aufrufer sie schon hat.
+    """
+    if vorhandene is None:
+        vorhandene = laeufe.alle_laeufe(datenverzeichnis, sprecher_id)
     gefunden: dict[str, Beleg | None] = {}
     if register.pfad(datenverzeichnis, sprecher_id).is_file():
         with register.oeffne(datenverzeichnis, sprecher_id) as buch:
@@ -269,7 +292,7 @@ def belege(datenverzeichnis: Path, sprecher_id: str) -> list[Beleg]:
                         json.loads(stand or "{}"),
                         messungen.get(job_id, []),
                     )
-    for lauf in laeufe.alle_laeufe(datenverzeichnis, sprecher_id):
+    for lauf in vorhandene:
         if lauf.job_id not in gefunden:
             gefunden[lauf.job_id] = _beleg(
                 lauf.job_id,
@@ -282,7 +305,25 @@ def belege(datenverzeichnis: Path, sprecher_id: str) -> list[Beleg]:
                     if zeile.get("wer") is not None
                 ],
             )
-    return sorted((b for b in gefunden.values() if b is not None), key=lambda b: b.job_id)
+    return sorted(
+        (replace(b, stimme=stimme) for b in gefunden.values() if b is not None),
+        key=lambda b: b.job_id,
+    )
+
+
+def alle_belege(datenverzeichnis: Path) -> list[Beleg]:
+    """Die aussagekräftigen Läufe aller Sprecher, jede Stimme mit ihrer Nummer."""
+    je_sprecher: dict[str, list[laeufe.Lauf]] = {
+        sprecher_id: [] for sprecher_id in register.sprecher(datenverzeichnis)
+    }
+    for lauf in laeufe.alle_laeufe(datenverzeichnis):
+        if lauf.sprecher_id:
+            je_sprecher.setdefault(lauf.sprecher_id, []).append(lauf)
+    return [
+        beleg
+        for stimme, (sprecher_id, vorhandene) in enumerate(sorted(je_sprecher.items()))
+        for beleg in belege(datenverzeichnis, sprecher_id, stimme, vorhandene)
+    ]
 
 
 # ── Das Modell ──────────────────────────────────────────────────────────────
@@ -295,10 +336,14 @@ NIVEAU = "niveau"
 DATEN = "daten"
 RAUSCHKOPIE = "rauschkopie"
 EIGEN = "eigen"
+# `abweichung=<stimme>/<merkmal>`: was dieses Merkmal bei einer Stimme anders ist.
+ABWEICHUNG = "abweichung"
 
 
 def _spielraum(merkmal: str) -> float:
-    feld = merkmal.partition("=")[0]
+    feld, _, wert = merkmal.partition("=")
+    if feld == ABWEICHUNG:
+        return ABWEICHUNG_ANTEIL * _spielraum(wert.partition("/")[2])
     fest = {
         NIVEAU: SPIELRAUM_NIVEAU,
         DATEN: SPIELRAUM_DATEN,
@@ -319,7 +364,6 @@ def _vermutet(merkmal: str) -> float:
 
 def merkmale(strategie: Strategie) -> Merkmale:
     return {
-        NIVEAU: 1.0,
         **{f"{feld}={wert}": 1.0 for feld, wert in strategie.optionen().items()},
         f"{EIGEN}={strategie.code}": 1.0,
     }
@@ -385,7 +429,15 @@ class Modell:
     """Aus den Läufen gelernt; beantwortet jede Frage, die sich als Merkmale stellen lässt."""
 
     def __init__(self, alle: list[Beleg]) -> None:
-        self.bezug = self._waehle_bezug(alle)
+        je_stimme: dict[int, list[Beleg]] = {}
+        for beleg in alle:
+            je_stimme.setdefault(beleg.stimme, []).append(beleg)
+        # Je Stimme ein eigener Bezug: Verglichen wird nur, was dieselben Aufnahmen hörte.
+        self.bezuege = {
+            stimme: bezug
+            for stimme, gruppe in je_stimme.items()
+            if (bezug := self._waehle_bezug(gruppe)) is not None
+        }
         self.belege: list[Beleg] = []
         self.ohne_vergleich: list[Beleg] = []
         werte: list[float] = []
@@ -405,7 +457,11 @@ class Modell:
                 _gemeinsam(self._merkmale[i], self._merkmale[j])
                 # Was die Wahl der Aufnahmen ausmacht: Zwei Läufe, die an
                 # denselben Aufnahmen scheitern, irren gemeinsam.
-                + _skalar(einfluss[i], einfluss[j])
+                + (
+                    _skalar(einfluss[i], einfluss[j])
+                    if self.belege[i].stimme == self.belege[j].stimme
+                    else 0.0
+                )
                 + (ZUFALL**2 if i == j else 0.0)
                 for j in range(i + 1)
             ]
@@ -436,32 +492,41 @@ class Modell:
         Der Einfluss ist die lineare Näherung (Delta-Methode): Seine Skalarprodukte
         sind die Varianzen und Kovarianzen, die das Ziehen der Aufnahmen erzeugt.
         """
-        if self.bezug is None:
+        bezug = self.bezuege.get(beleg.stimme)
+        if bezug is None:
             return None
         if not beleg.wer:
             # Jede Faltung abgestürzt: Dafür steht der Aufschlag.
             return 0.0, {}
-        gemeinsam = beleg.wer.keys() & self.bezug.wer.keys()
-        if len(gemeinsam) < max(laeufe.FALTUNGEN, GEMEINSAM * len(self.bezug.wer)):
+        gemeinsam = beleg.wer.keys() & bezug.wer.keys()
+        if len(gemeinsam) < max(laeufe.FALTUNGEN, GEMEINSAM * len(bezug.wer)):
             return None
         hier = fmean(beleg.wer[kennung] for kennung in gemeinsam)
-        dort = fmean(self.bezug.wer[kennung] for kennung in gemeinsam)
+        dort = fmean(bezug.wer[kennung] for kennung in gemeinsam)
         nenner_hier, nenner_dort = max(hier, KLEINSTE_WER), max(dort, KLEINSTE_WER)
         return math.log(nenner_hier / nenner_dort), {
             kennung: (
                 (beleg.wer[kennung] - hier) / nenner_hier
-                - (self.bezug.wer[kennung] - dort) / nenner_dort
+                - (bezug.wer[kennung] - dort) / nenner_dort
             )
             / len(gemeinsam)
             for kennung in gemeinsam
         }
 
     def _merkmale_von(self, beleg: Beleg) -> Merkmale:
-        assert self.bezug is not None
-        weiter = {DATEN: math.log(max(beleg.aufnahmen, 1) / max(self.bezug.aufnahmen, 1))}
+        gemeinsam = merkmale(beleg.strategie)
         if beleg.rauschkopie:
-            weiter[RAUSCHKOPIE] = 1.0
-        return {**merkmale(beleg.strategie), **weiter}
+            gemeinsam[RAUSCHKOPIE] = 1.0
+        aufnahmen = self.bezuege[beleg.stimme].aufnahmen
+        eigene = {f"{NIVEAU}={beleg.stimme}": 1.0}
+        # Bei einer einzigen Stimme gibt es nichts, wovon sie abwiche.
+        if len(self.bezuege) > 1:
+            eigene |= {f"{ABWEICHUNG}={beleg.stimme}/{name}": 1.0 for name in gemeinsam}
+        return {
+            **gemeinsam,
+            **eigene,
+            DATEN: math.log(max(beleg.aufnahmen, 1) / max(aufnahmen, 1)),
+        }
 
     def schaetze(self, gesucht: Merkmale) -> Schaetzung:
         """Mittel und Fehler dieser Größe, nach Vorwissen und allen Läufen."""
@@ -475,11 +540,13 @@ class Modell:
             fehler=math.sqrt(max(varianz, 0.0)),
         )
 
-    def wer(self, strategie: Strategie) -> float | None:
-        """Die erwartete WER auf den Aufnahmen des Bezugs."""
-        if self.bezug is None:
+    def wer(self, strategie: Strategie, stimme: int = 0) -> float | None:
+        """Die erwartete WER dieser Stimme, auf den Aufnahmen ihres Bezugs."""
+        bezug = self.bezuege.get(stimme)
+        if bezug is None:
             return None
-        return fmean(self.bezug.wer.values()) * math.exp(self.schaetze(merkmale(strategie)).wert)
+        gesucht = {**merkmale(strategie), f"{NIVEAU}={stimme}": 1.0}
+        return fmean(bezug.wer.values()) * math.exp(self.schaetze(gesucht).wert)
 
 
 def _skalar(links: dict[str, float], rechts: dict[str, float]) -> float:
@@ -501,8 +568,10 @@ class Rang:
     abstuerze: int
     # Gegen die beste; bei der besten selbst null.
     abstand: Schaetzung
+    # `None` ohne Lauf und im Gesamtwissen: Eine WER gehört immer zu einer Stimme.
     wer: float | None
-    # Median ihrer Läufe; `None` ohne Lauf mit Zeiten.
+    # Median ihrer Läufe, umgerechnet auf die heutigen Aufnahmen dieses
+    # Sprechers; `None` ohne Lauf mit Zeiten.
     dauer_s: float | None
     # Warum sie sich nicht bestellen lässt - leer, wenn doch.
     gesperrt: str = ""
@@ -514,7 +583,7 @@ class Rang:
 
 @dataclass(frozen=True)
 class Wirkung:
-    """Was eine Option bei diesem Sprecher gegenüber ihrer Vorgabe ausmacht."""
+    """Was eine Option gegenüber ihrer Vorgabe ausmacht."""
 
     feld: str
     wert: str
@@ -534,8 +603,9 @@ class Befund:
     # Wie viele Läufe eingingen und wie viele keinen Vergleich zuließen.
     laeufe: int
     ohne_vergleich: int
-    # Auf wie vielen Aufnahmen verglichen wurde.
-    aufnahmen: int
+    # Auf wie vielen Aufnahmen verglichen wurde; `None` im Gesamtwissen.
+    aufnahmen: int | None
+    gesamtwissen: bool = False
 
 
 def _vorgabe() -> Strategie:
@@ -629,13 +699,18 @@ def _neue(
     return [neu for *_, neu in sorted(runden, key=lambda e: e[:3])][:NEUE_HOECHSTENS]
 
 
-def befund(datenverzeichnis: Path, korpus: Session, sprecher_id: str) -> Befund:
-    """Die Auswertung für diesen Sprecher.
+def befund(
+    datenverzeichnis: Path, korpus: Session, sprecher_id: str, gesamtwissen: bool = False
+) -> Befund:
+    """Die Auswertung für diesen Sprecher, aus seinen Läufen oder aus allen.
 
     Ohne Läufe steht vorn, womit „lernen" von selbst anfinge, und dahinter,
-    was sich um eine Option davon unterscheidet.
+    was sich um eine Option davon unterscheidet. Was sich bestellen lässt,
+    richtet sich immer nach diesem Sprecher.
     """
-    modell = Modell(belege(datenverzeichnis, sprecher_id))
+    modell = Modell(
+        alle_belege(datenverzeichnis) if gesamtwissen else belege(datenverzeichnis, sprecher_id)
+    )
     sperre = _Sperre(datenverzeichnis, korpus, sprecher_id)
 
     je_strategie: dict[Strategie, list[Beleg]] = {}
@@ -651,13 +726,17 @@ def befund(datenverzeichnis: Path, korpus: Session, sprecher_id: str) -> Befund:
 
     def rang(strategie: Strategie) -> Rang:
         eigene = je_strategie.get(strategie, [])
-        zeiten = [b.dauer_s for b in eigene if b.dauer_s]
+        zeiten = [
+            b.dauer_s * len(sperre.proben) / b.aufnahmen
+            for b in eigene
+            if b.dauer_s and b.aufnahmen and sperre.proben
+        ]
         return Rang(
             strategie=strategie,
             laeufe=len(eigene),
             abstuerze=sum(b.abgestuerzt for b in eigene),
             abstand=modell.schaetze(minus(merkmale(strategie), merkmale(beste))),
-            wer=modell.wer(strategie),
+            wer=None if gesamtwissen else modell.wer(strategie),
             dauer_s=median(zeiten) if zeiten else None,
             gesperrt=gesperrt.get(strategie, ""),
         )
@@ -678,7 +757,10 @@ def befund(datenverzeichnis: Path, korpus: Session, sprecher_id: str) -> Befund:
         wirkungen=_wirkungen(modell),
         laeufe=len(modell.belege),
         ohne_vergleich=len(modell.ohne_vergleich),
-        aufnahmen=len(modell.bezug.wer) if modell.bezug else 0,
+        aufnahmen=None
+        if gesamtwissen
+        else sum(len(bezug.wer) for bezug in modell.bezuege.values()),
+        gesamtwissen=gesamtwissen,
     )
 
 
