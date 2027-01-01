@@ -7,6 +7,8 @@
 * `POST /lernen/api/laeufe/{id}/neustart` neu starten - mit Trainerschlüssel.
 * `DELETE /lernen/api/laeufe/{id}`   löschen, samt Stand.
 
+Mehrere auf einmal beauftragt `api/strategien.py`.
+
 Gerechnet wird im Trainer-Container; hier entsteht nur das Verzeichnis
 (`wortlaut/laeufe.py`).
 """
@@ -29,7 +31,7 @@ from ..services import aufteilung, auftraege, grundmodelle, vergleich
 
 router = APIRouter(prefix="/lernen/api/laeufe", tags=["Läufe"])
 
-def _pruefe_trainerschluessel(
+def pruefe_trainerschluessel(
     vorgelegt: Annotated[str | None, Header(alias=schluessel.TRAINER.kopf)] = None,
 ) -> None:
     """Wächter der Wege, die die Karte belegen - und des Löschens von Läufen samt Modell.
@@ -447,12 +449,29 @@ class Bestellung(Achsenfelder):
     # Leer: die Vorgabe des Servers.
     grundmodell: str = ""
 
+    def fuer(self, sprecher: str, sprache: str) -> auftraege.Bestellung:
+        return auftraege.Bestellung(
+            sprecher_id=sprecher,
+            sprache=sprache,
+            methode=self.methode,
+            grundmodell=self.grundmodell,
+            achsen=self.model_dump(include=set(lauf_layout.ACHSE)),
+        )
+
 
 class StandHinweis(BaseModel):
     """Was mit einem Lauf verschwände - für die Sicherheitsabfrage, ohne Nachfrage."""
 
     version: str
     freigegeben: bool
+
+
+class BatchHinweis(BaseModel):
+    """Zu welchem Batch ein Lauf gehört und der wievielte er darin ist."""
+
+    kennung: str
+    stelle: int
+    von: int
 
 
 class LaufAntwort(Achsenfelder):
@@ -506,6 +525,8 @@ class LaufAntwort(Achsenfelder):
     # Anhalten verlangt, der Prozess läuft noch.
     wird_angehalten: bool = False
     neu_startbar: bool = False
+    # `null` bei einem einzeln bestellten Lauf.
+    batch: BatchHinweis | None = None
 
 
 class PunktAntwort(BaseModel):
@@ -714,7 +735,7 @@ def _trainingsproben(lauf: lauf_layout.Lauf) -> dict[str, int | bool]:
     }
 
 
-def _als_antwort(lauf: lauf_layout.Lauf) -> LaufAntwort:
+def als_antwort(lauf: lauf_layout.Lauf) -> LaufAntwort:
     return LaufAntwort(
         job_id=lauf.job_id,
         sprecher_id=lauf.sprecher_id,
@@ -752,6 +773,7 @@ def _als_antwort(lauf: lauf_layout.Lauf) -> LaufAntwort:
         stillstand_s=(
             round(lauf.stillstand_s) if lauf.status == lauf_layout.LAEUFT else None
         ),
+        batch=lauf.auftrag.get(lauf_layout.BATCH),
     )
 
 
@@ -1192,7 +1214,7 @@ def liste(korpus: Korpus, sprecher: SprecherId) -> ListeAntwort:
     zuletzt = int(fertige[-1].auftrag.get("aufnahmen", 0)) if fertige else 0
 
     return ListeAntwort(
-        laeufe=[_als_antwort(lauf) for lauf in reversed(alle)],
+        laeufe=[als_antwort(lauf) for lauf in reversed(alle)],
         aufnahmen_jetzt=len(proben),
         # Nie negativ, auch nach Löschungen.
         aufnahmen_neu=max(0, len(proben) - zuletzt),
@@ -1228,7 +1250,7 @@ def liste(korpus: Korpus, sprecher: SprecherId) -> ListeAntwort:
     "",
     response_model=LaufAntwort,
     status_code=201,
-    dependencies=[Depends(_pruefe_trainerschluessel)],
+    dependencies=[Depends(pruefe_trainerschluessel)],
 )
 def beauftrage(
     bestellung: Bestellung, korpus: Korpus, sprecher: SprecherId, sprache: Sprache
@@ -1243,17 +1265,11 @@ def beauftrage(
         lauf = auftraege.bestelle(
             einstellungen().data_dir,
             korpus,
-            auftraege.Bestellung(
-                sprecher_id=sprecher,
-                sprache=sprache,
-                methode=bestellung.methode,
-                grundmodell=bestellung.grundmodell,
-                achsen=bestellung.model_dump(exclude={"methode", "grundmodell"}),
-            ),
+            bestellung.fuer(sprecher, sprache),
         )
     except auftraege.Abgelehnt as ursache:
         raise HTTPException(status_code=ursache.status, detail=str(ursache)) from ursache
-    return _als_antwort(lauf)
+    return als_antwort(lauf)
 
 
 @router.get("/{job_id}", response_model=EinzelAntwort)
@@ -1263,7 +1279,7 @@ def einzeln(job_id: str, korpus: Korpus, sprecher: SprecherId) -> EinzelAntwort:
     kurven = auftraege.lernkurve(lauf)
     protokoll = lauf.verzeichnis / lauf_layout.PROTOKOLL
     return EinzelAntwort(
-        lauf=_als_antwort(lauf),
+        lauf=als_antwort(lauf),
         steckbrief=steckbrief(lauf),
         kurve_training=[PunktAntwort(**_punkt(zeile)) for zeile in kurven["training"]],
         kurve_validierung=[PunktAntwort(**_punkt(zeile)) for zeile in kurven["validierung"]],
@@ -1303,7 +1319,7 @@ class GeloeschtAntwort(BaseModel):
 @router.delete(
     "/{job_id}",
     response_model=GeloeschtAntwort,
-    dependencies=[Depends(_pruefe_trainerschluessel)],
+    dependencies=[Depends(pruefe_trainerschluessel)],
 )
 def loeschen(job_id: str, sprecher: SprecherId) -> GeloeschtAntwort:
     """Einen Lauf ersatzlos entfernen - samt dem Modell, das aus ihm entstand.
@@ -1340,14 +1356,14 @@ def abbrechen(job_id: str, sprecher: SprecherId) -> LaufAntwort:
             detail="Dieser Lauf ist schon zu Ende - anhalten lässt sich nur ein "
             "wartender oder rechnender.",
         )
-    return _als_antwort(_hole(sprecher, job_id))
+    return als_antwort(_hole(sprecher, job_id))
 
 
 @router.post(
     "/{job_id}/neustart",
     response_model=LaufAntwort,
     status_code=201,
-    dependencies=[Depends(_pruefe_trainerschluessel)],
+    dependencies=[Depends(pruefe_trainerschluessel)],
 )
 def neu_starten(job_id: str, sprecher: SprecherId) -> LaufAntwort:
     """Einen gescheiterten oder angehaltenen Lauf noch einmal rechnen lassen.
@@ -1361,4 +1377,4 @@ def neu_starten(job_id: str, sprecher: SprecherId) -> LaufAntwort:
         raise HTTPException(status_code=404, detail="Unbekannter Lauf.") from ursache
     except RuntimeError as ursache:
         raise HTTPException(status_code=409, detail=str(ursache)) from ursache
-    return _als_antwort(lauf)
+    return als_antwort(lauf)

@@ -633,6 +633,10 @@ def optionscode(auftrag: dict[str, Any]) -> str:
 # auf ein anderes Modell.
 FOLGE = "folge"
 
+# Zu welchem Batch ein Lauf gehört: `{"kennung", "stelle", "von"}`. Fehlt bei
+# einem einzeln bestellten (`auftraege.bestelle_reihe`).
+BATCH = "batch"
+
 
 def folgebuchstaben(nummer: int) -> str:
     """0 → „", 1 → „b", 25 → „z", 26 → „aa", 27 → „ab" - der Buchstabe zur laufenden Nummer.

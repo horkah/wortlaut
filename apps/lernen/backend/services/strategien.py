@@ -98,6 +98,32 @@ KLEINSTE_WER = 0.005
 NEUE_HOECHSTENS = 10
 
 
+# ── Der Batch ───────────────────────────────────────────────────────────────
+#
+# Die Folgestrategien, umrahmt von der besten: Zwei Läufe derselben Strategie am
+# Anfang und am Ende zeigen nebenbei, wie weit der Zufall allein trägt.
+BESTE_MAL = 2
+FOLGE_MAL = 1
+FOLGE_ANZAHL = 5
+WIEDERHOLUNGEN_HOECHSTENS = 10
+FOLGE_HOECHSTENS = 10
+
+
+def reihenfolge[T](beste: T, folge: list[T], beste_mal: int, folge_mal: int) -> list[T]:
+    """Was ein Batch nacheinander rechnet.
+
+    Jede Wiederholung der Folgestrategien ist eine Runde, und jede Runde
+    beginnt mit der besten. Was von deren Wiederholungen übrig ist, steht am
+    Ende. Seltener als die Folgestrategien kann die beste deshalb nicht dran
+    sein.
+    """
+    if not (1 <= folge_mal <= beste_mal):
+        raise ValueError(
+            "Die beste Strategie muss mindestens so oft drankommen wie die Folgestrategien."
+        )
+    return [*(folge_mal * [beste, *folge]), *((beste_mal - folge_mal) * [beste])]
+
+
 # ── Strategien und Läufe ────────────────────────────────────────────────────
 
 

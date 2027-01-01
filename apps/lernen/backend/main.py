@@ -19,14 +19,14 @@ from pathlib import Path
 from fastapi import FastAPI
 from wortlaut.web import FrontendDateien
 
-from .api import aufteilung, laeufe, modelle
+from .api import aufteilung, laeufe, modelle, strategien
 
 # Derselbe Pfad wie `base` in der Vite-Konfiguration und in `packages/ui/apps.ts`.
 BASIS = "/lernen"
 
 app = FastAPI(title="wortlaut · lernen", version="0.1.0")
 
-for router in (aufteilung.router, laeufe.router, modelle.router):
+for router in (aufteilung.router, laeufe.router, modelle.router, strategien.router):
     app.include_router(router)
 
 

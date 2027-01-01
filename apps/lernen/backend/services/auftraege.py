@@ -19,6 +19,7 @@ import json
 import os
 import shutil
 import sqlite3
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -188,6 +189,7 @@ def beauftrage(
     proben: list[Probe],
     auftrag: Auftrag,
     kernauswahl: Kernauswahl | None = None,
+    batch: dict[str, Any] | None = None,
 ) -> laeufe.Lauf:
     """Einen Lauf anlegen: Verzeichnis, Marke, Manifest, Auftrag - in dieser Reihenfolge.
 
@@ -231,6 +233,8 @@ def beauftrage(
         "zeilen": gezaehlt,
         "aufnahmen": len(proben),
     }
+    if batch:
+        inhalt[laeufe.BATCH] = batch
     # Die Folge hinter dem Optionscode (`/43`, `/43b`, …), einmal vergeben
     # (`wortlaut/laeufe.py`). Stände zählen mit, falls einer seinen Lauf überlebt hat.
     inhalt[laeufe.FOLGE] = laeufe.naechste_folge(
@@ -343,6 +347,7 @@ def bestelle_reihe(
     """Mehrere Läufe in dieser Reihenfolge - alle geprüft, bevor der erste entsteht.
 
     Alle sehen denselben Korpus und bleiben damit untereinander vergleichbar.
+    Ab zweien tragen sie, zu welchem Batch sie gehören (`laeufe.BATCH`).
     """
     auftraege = [pruefe_wahl(bestellung) for bestellung in bestellungen]
     proben = aufteilung.proben(korpus)
@@ -360,10 +365,26 @@ def bestelle_reihe(
         except kernauswahl.KeinKern as ursache:
             raise Abgelehnt(409, str(ursache)) from ursache
 
-    return [
-        beauftrage(datenverzeichnis, korpus, proben, auftrag, kernauswahl=kern)
-        for auftrag in auftraege
-    ]
+    kennung = ids.neue_id("bat")
+    bestellt = []
+    for stelle, auftrag in enumerate(auftraege, start=1):
+        if bestellt:
+            # Gerechnet wird in der Reihenfolge der Kennungen, und die sind nur
+            # auf die Millisekunde sortiert (`wortlaut/ids.py`).
+            time.sleep(0.002)
+        bestellt.append(
+            beauftrage(
+                datenverzeichnis,
+                korpus,
+                proben,
+                auftrag,
+                kernauswahl=kern,
+                batch={"kennung": kennung, "stelle": stelle, "von": len(auftraege)}
+                if len(auftraege) > 1
+                else None,
+            )
+        )
+    return bestellt
 
 
 def halte_an(datenverzeichnis: Path, job_id: str) -> bool:
