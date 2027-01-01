@@ -1,11 +1,13 @@
 """Mehrere Trainings nacheinander beauftragen: die beste Strategie und die nächstbesten.
 
-    make batch SPEAKER=spr_… [FOLGE=5] [BESTE_MAL=2] [FOLGE_MAL=1] [ZEIGEN=1]
-    uv run python scripts/batch.py <sprecher_id> [--folge 5] [--beste-mal 2] [--folge-mal 1] [--zeigen]
+    make batch SPEAKER=spr_… [FOLGE=5] [BESTE_MAL=2] [FOLGE_MAL=1] [GESAMT=1] [ZEIGEN=1]
+    uv run python scripts/batch.py <sprecher_id> [--folge 5] [--beste-mal 2] [--folge-mal 1]
+                                    [--gesamtwissen] [--zeigen]
     docker compose exec wortlaut python scripts/batch.py …          # im Betrieb
 
 Welche Strategien das sind, sagt die Auswertung der Trainingsgeschichte dieses
-Sprechers (`services/strategien.py`) - dieselbe wie in der Oberfläche.
+Sprechers (`services/strategien.py`) - dieselbe wie in der Oberfläche. Mit
+`--gesamtwissen` zählen die Läufe aller Sprecher statt nur seiner eigenen.
 `--zeigen` beauftragt nichts. Gerechnet wird im Läufer, einer nach dem anderen.
 """
 
@@ -44,8 +46,8 @@ def zeile(rang: strategien.Rang) -> str:
         if rang.abstand.fehler
         else "die beste"
     )
-    wer = f"{rang.wer:.3f}".replace(".", ",") if rang.wer is not None else "-"
-    return f"{rang.strategie.code:<24} WER {wer:<6} {abstand:<28} {herkunft}"
+    wer = f"WER {rang.wer:.3f} ".replace(".", ",") if rang.wer is not None else ""
+    return f"{rang.strategie.code:<24} {wer}{abstand:<28} {herkunft}"
 
 
 def main() -> int:
@@ -54,6 +56,9 @@ def main() -> int:
     argumente.add_argument("--folge", type=int, default=strategien.FOLGE_ANZAHL)
     argumente.add_argument("--beste-mal", type=int, default=strategien.BESTE_MAL)
     argumente.add_argument("--folge-mal", type=int, default=strategien.FOLGE_MAL)
+    argumente.add_argument(
+        "--gesamtwissen", action="store_true", help="nach allen Läufen statt nur nach seinen"
+    )
     argumente.add_argument("--zeigen", action="store_true", help="nur zeigen, nichts beauftragen")
     wahl = argumente.parse_args()
     if not 0 <= wahl.folge <= strategien.FOLGE_HOECHSTENS:
@@ -70,8 +75,13 @@ def main() -> int:
         sprecher = korpus.get(Sprecher, wahl.sprecher_id)
         if sprecher is None:
             raise SystemExit(f"Kein Sprecher {wahl.sprecher_id} in {pfad}.")
-        befund = strategien.befund(datenverzeichnis, korpus, wahl.sprecher_id)
-        print(f"{befund.laeufe} Läufe ausgewertet, verglichen auf {befund.aufnahmen} Aufnahmen.\n")
+        befund = strategien.befund(
+            datenverzeichnis, korpus, wahl.sprecher_id, gesamtwissen=wahl.gesamtwissen
+        )
+        woran = (
+            "" if befund.aufnahmen is None else f", verglichen auf {befund.aufnahmen} Aufnahmen"
+        )
+        print(f"{befund.laeufe} Läufe ausgewertet{woran}.\n")
         for rang in befund.raenge:
             print(f"  {zeile(rang)}")
 

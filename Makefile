@@ -76,10 +76,10 @@ train:
 	uv run python scripts/trainieren.py $(SPEAKER) $(RECIPE) --grundmodell $(MODELL) $(ACHSEN)
 
 # Die beste Strategie und die nächstbesten nacheinander beauftragen, nach der
-# Trainingsgeschichte dieses Sprechers. ZEIGEN=1 beauftragt nichts.
+# Trainingsgeschichte dieses Sprechers, mit GESAMT=1 nach der aller. ZEIGEN=1 beauftragt nichts.
 batch:
-	@test -n "$(SPEAKER)" || (echo "Aufruf: make batch SPEAKER=spr_… [FOLGE=5] [BESTE_MAL=2] [FOLGE_MAL=1] [ZEIGEN=1]" && exit 1)
-	uv run python scripts/batch.py $(SPEAKER) $(if $(FOLGE),--folge $(FOLGE)) $(if $(BESTE_MAL),--beste-mal $(BESTE_MAL)) $(if $(FOLGE_MAL),--folge-mal $(FOLGE_MAL)) $(if $(ZEIGEN),--zeigen)
+	@test -n "$(SPEAKER)" || (echo "Aufruf: make batch SPEAKER=spr_… [FOLGE=5] [BESTE_MAL=2] [FOLGE_MAL=1] [GESAMT=1] [ZEIGEN=1]" && exit 1)
+	uv run python scripts/batch.py $(SPEAKER) $(if $(FOLGE),--folge $(FOLGE)) $(if $(BESTE_MAL),--beste-mal $(BESTE_MAL)) $(if $(FOLGE_MAL),--folge-mal $(FOLGE_MAL)) $(if $(GESAMT),--gesamtwissen) $(if $(ZEIGEN),--zeigen)
 
 # Den Stand eines fertigen Laufs freigeben - wie der Knopf unter „Modelle".
 release:
