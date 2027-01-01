@@ -162,8 +162,13 @@
       padding: 0.3rem;
     }
 
+    table {
+      font-size: 0.8rem;
+    }
+
     .zahl small {
       display: block;
+      white-space: normal;
     }
   }
 
