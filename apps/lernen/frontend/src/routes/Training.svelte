@@ -35,7 +35,12 @@
   import Equalizer, { type Regler } from '../lib/Equalizer.svelte';
   import Rangfolge from '../lib/Rangfolge.svelte';
   import { darfLoeschen, loescheNachRueckfrage } from '../lib/laufloeschen';
-  import { setzeTrainingswahl, trainingswahl } from '../lib/trainingswahl';
+  import {
+    gesamtwissen,
+    setzeGesamtwissen,
+    setzeTrainingswahl,
+    trainingswahl,
+  } from '../lib/trainingswahl';
   import { LAUF_ROUTE, gehZu, lage } from '../lib/zustand.svelte';
   import { ZUGANGSDATEN_PFAD } from '$ui/apps';
   import { zeitpunkt } from '$ui/zeit';
@@ -135,11 +140,23 @@
   let gewaehlteArt = $state<'einzeln' | 'batch'>('einzeln');
   const art = $derived(darfTrainieren ? gewaehlteArt : 'einzeln');
 
+  // Worauf sich Equalizer, Anteile, Rangfolge und Batch stützen: auf die Läufe
+  // dieser Stimme oder auf alle. Auch das nur mit Trainerschlüssel.
+  let gesamtGewaehlt = $state(gesamtwissen());
+  const gesamt = $derived(darfTrainieren && gesamtGewaehlt);
+  $effect(() => setzeGesamtwissen(gesamtGewaehlt));
+
   // Was die Läufe über die Strategien sagen - neu geholt, sobald einer endet
   // oder Aufnahmen dazukommen, nicht im Takt der Liste.
-  let befund = $state<Befund | null>(null);
+  let geholt = $state<Befund | null>(null);
+  // Fällt der Schlüssel weg, verschwindet das Gesamtwissen sofort, nicht erst
+  // mit der nächsten Antwort.
+  const befund = $derived(geholt?.gesamtwissen && !darfTrainieren ? null : geholt);
   let befundFehler = $state('');
   let folgeAnzahl = $state(0);
+  let folgeVorbelegt = false;
+  // Nur die jüngste Anfrage zählt - beim Umschalten können sie sich überholen.
+  let befundAnfrage = 0;
   const beendete = $derived(
     daten?.bereit
       ? [
@@ -152,13 +169,22 @@
   );
   $effect(() => {
     if (!beendete) return;
-    ladeBefund()
+    const alle = gesamt;
+    const nummer = ++befundAnfrage;
+    ladeBefund(alle)
       .then((neu) => {
-        if (!befund) folgeAnzahl = neu.vorgabe.folge_anzahl;
-        befund = neu;
+        if (nummer !== befundAnfrage) return;
+        if (!folgeVorbelegt) folgeAnzahl = neu.vorgabe.folge_anzahl;
+        folgeVorbelegt = true;
+        geholt = neu;
         befundFehler = '';
       })
-      .catch((ursache) => (befundFehler = fehlertext(ursache)));
+      .catch((ursache) => {
+        if (nummer !== befundAnfrage) return;
+        befundFehler = fehlertext(ursache);
+        // Neben dem Schalter stünde sonst das Ergebnis der anderen Stellung.
+        if (geholt?.gesamtwissen !== alle) geholt = null;
+      });
   });
 
   const laeufe = $derived(daten?.laeufe ?? []);
@@ -196,6 +222,9 @@
    *
    * Der Anteil bezieht sich auf alle gezählten Modelle: Jede Achse summiert
    * sich damit zu höchstens hundert, und was fehlt, stand auf der Vorgabe.
+   *
+   * Im Gesamtwissen zählt der Server, und zwar die ausgewerteten Läufe
+   * (`befund.wirkungen`): Einzelne Läufe anderer sieht diese Seite nie.
    */
   const gezaehlt = $derived(
     laeufe.filter(
@@ -269,26 +298,28 @@
     ];
   });
 
+  // Feld und Wert → was die Auswertung zu dieser Option sagt.
+  const wirkungen = $derived(
+    new Map(
+      (befund?.wirkungen ?? []).map((wirkung) => [`${wirkung.feld}/${wirkung.wert}`, wirkung]),
+    ),
+  );
+
   /** Wie viele gezählte Modelle jede Option gewählt haben, die Vorgaben eingeschlossen. */
   const anzahlen = $derived(
     new Map(
-      achsen.flatMap(({ titel, wahlen, wert }) =>
+      achsen.flatMap(({ titel, feld, wahlen, wert }) =>
         wahlen.map((wahl): [string, number] => [
           `${titel}/${wahl.schluessel}`,
-          gezaehlt.filter((lauf) => wert(lauf) === wahl.schluessel).length,
+          befund?.gesamtwissen
+            ? (wirkungen.get(`${feld}/${wahl.schluessel}`)?.laeufe ?? 0)
+            : gezaehlt.filter((lauf) => wert(lauf) === wahl.schluessel).length,
         ]),
       ),
     ),
   );
+  const anzahlGesamt = $derived(befund?.gesamtwissen ? befund.laeufe : gezaehlt.length);
 
-  const wirkungen = $derived(
-    new Map(
-      (befund?.wirkungen ?? []).map((wirkung) => [
-        `${wirkung.feld}/${wirkung.wert}`,
-        wirkung.abstand,
-      ]),
-    ),
-  );
   // Nur eine gerechnete ist die beste; ohne Lauf steht vorn bloß die Vorgabe.
   const beste = $derived(befund?.strategien.find((strategie) => strategie.laeufe > 0));
 
@@ -303,7 +334,7 @@
           erklaerung: wahl.erklaerung,
           anzahl: anzahlen.get(`${titel}/${wahl.schluessel}`) ?? 0,
           inBester: beste?.[feld as keyof Strategie] === wahl.schluessel,
-          wirkung: wirkungen.get(`${feld}/${wahl.schluessel}`) ?? null,
+          wirkung: wirkungen.get(`${feld}/${wahl.schluessel}`)?.abstand ?? null,
         })),
     ),
   );
@@ -314,9 +345,9 @@
    * gezählt ist: „0 %" hinter allem sagte nichts.
    */
   function prozent(achse: string, wahl: Wahl | Grundmodell): string {
-    if (!gezaehlt.length) return '';
+    if (!anzahlGesamt) return '';
     const anzahl = anzahlen.get(`${achse}/${wahl.schluessel}`) ?? 0;
-    return `${Math.round((anzahl / gezaehlt.length) * 100)}\u00a0%`;
+    return `${Math.round((anzahl / anzahlGesamt) * 100)}\u00a0%`;
   }
 
   /** Eine Strategie aus der Rangfolge in die Bestellung stellen. */
@@ -707,20 +738,29 @@
     <p>{daten.hinweis}</p>
   {:else if daten}
     {#if darfTrainieren}
-      <div class="arten" role="group" aria-label="Was beauftragt wird">
-        <button
-          type="button"
-          class:aktiv={art === 'einzeln'}
-          aria-pressed={art === 'einzeln'}
-          onclick={() => (gewaehlteArt = 'einzeln')}>Ein Training</button
+      <div class="arten">
+        <div role="group" aria-label="Was beauftragt wird">
+          <button
+            type="button"
+            class:aktiv={art === 'einzeln'}
+            aria-pressed={art === 'einzeln'}
+            onclick={() => (gewaehlteArt = 'einzeln')}>Ein Training</button
+          >
+          <button
+            type="button"
+            class:aktiv={art === 'batch'}
+            aria-pressed={art === 'batch'}
+            use:erklaert={`Mehrere Trainings nacheinander: die Strategie, die ${gesamt ? 'insgesamt' : 'bei dieser Stimme'} bisher am besten war, am Anfang und am Ende, dazwischen die nächstbesten.`}
+            onclick={() => (gewaehlteArt = 'batch')}>Batch</button
+          >
+        </div>
+        <label
+          class="wissen"
+          use:erklaert={'An: Anteile, Equalizer, Rangfolge und Batch beruhen auf allen bisherigen Trainings. Aus: nur auf denen dieser Stimme. Trainiert wird immer nur auf ihren eigenen Aufnahmen.'}
         >
-        <button
-          type="button"
-          class:aktiv={art === 'batch'}
-          aria-pressed={art === 'batch'}
-          use:erklaert={'Mehrere Trainings nacheinander: die Strategie, die bei dieser Stimme bisher am besten war, am Anfang und am Ende, dazwischen die nächstbesten.'}
-          onclick={() => (gewaehlteArt = 'batch')}>Batch</button
-        >
+          <span>Gesamtwissen</span>
+          <input type="checkbox" role="switch" bind:checked={gesamtGewaehlt} />
+        </label>
       </div>
     {/if}
 
@@ -928,7 +968,9 @@
           Training beauftragen
         </button>
         {#if gerechnetGenau.has(bestellschluessel)}
-          <span class="gedaempft">Schon gerechnet.</span>
+          <span class="gedaempft"
+            >{gesamt ? 'Für diese Stimme schon gerechnet.' : 'Schon gerechnet.'}</span
+          >
         {/if}
       </div>
     {:else if befund}
@@ -948,8 +990,8 @@
       </p>
     {/if}
 
-    {#if gezaehlt.length}
-      <Equalizer {regler} gesamt={gezaehlt.length} />
+    {#if anzahlGesamt}
+      <Equalizer {regler} gesamt={anzahlGesamt} />
     {/if}
     {#if befundFehler}
       <p class="fehler">{befundFehler}</p>
@@ -1099,8 +1141,28 @@
   /* Zwei Wege zum selben Ziel, aussehend wie die Ansichten der Kopfleiste. */
   .arten {
     display: flex;
-    gap: 0.3rem;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1.5rem;
     margin-bottom: 1rem;
+  }
+
+  .arten [role='group'] {
+    display: flex;
+    gap: 0.3rem;
+  }
+
+  .wissen {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0;
+    cursor: pointer;
+  }
+
+  .wissen span {
+    margin: 0;
   }
 
   .arten button {

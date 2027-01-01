@@ -84,3 +84,23 @@ export function setzeTrainingswahl(wahl: Trainingswahl): void {
     /* siehe oben */
   }
 }
+
+const GESAMTWISSEN = 'wortlaut.gesamtwissen';
+
+/** Ob Equalizer, Rangfolge und Batch auf allen Läufen beruhen statt auf denen dieser Stimme. */
+export function gesamtwissen(): boolean {
+  try {
+    return localStorage.getItem(GESAMTWISSEN) === 'an';
+  } catch {
+    return false;
+  }
+}
+
+export function setzeGesamtwissen(an: boolean): void {
+  try {
+    if (an) localStorage.setItem(GESAMTWISSEN, 'an');
+    else localStorage.removeItem(GESAMTWISSEN);
+  } catch {
+    /* siehe oben */
+  }
+}

@@ -403,14 +403,14 @@ export type Strategie = Bestellung & {
   /** Gegen die beste. */
   abstand: Abstand;
   deutlich_schlechter: boolean;
-  /** Die erwartete WER auf den verglichenen Aufnahmen; `null`, solange nichts gerechnet ist. */
+  /** Die erwartete WER auf den verglichenen Aufnahmen; `null`, solange nichts gerechnet ist, und im Gesamtwissen. */
   wer: number | null;
   dauer_s: number | null;
   /** Warum sie sich nicht bestellen lässt; leer, wenn doch. */
   gesperrt: string;
 };
 
-/** Was eine Option bei diesem Sprecher gegenüber der Vorgabe ihrer Achse ausmacht. */
+/** Was eine Option gegenüber der Vorgabe ihrer Achse ausmacht. */
 export type Wirkung = {
   feld: string;
   wert: string;
@@ -420,14 +420,16 @@ export type Wirkung = {
   abstand: Abstand | null;
 };
 
-/** Was die Läufe dieses Sprechers über seine Strategien sagen (`services/strategien.py`). */
+/** Was die Läufe dieses Sprechers - oder alle - über die Strategien sagen (`services/strategien.py`). */
 export type Befund = {
   /** Die beste zuerst, dann die übrigen in der Reihenfolge eines Batches. */
   strategien: Strategie[];
   wirkungen: Wirkung[];
   laeufe: number;
   ohne_vergleich: number;
-  aufnahmen: number;
+  /** `null` im Gesamtwissen. */
+  aufnahmen: number | null;
+  gesamtwissen: boolean;
   vorgabe: {
     beste_mal: number;
     folge_mal: number;
@@ -437,7 +439,11 @@ export type Befund = {
   };
 };
 
-export const befund = () => anfrage<Befund>('/strategien');
+/** Aus den eigenen Läufen, oder mit Trainerschlüssel aus allen. */
+export const befund = (gesamtwissen = false) =>
+  gesamtwissen
+    ? anfrage<Befund>('/strategien?gesamtwissen=true', { headers: mitSchluessel(['trainer']) })
+    : anfrage<Befund>('/strategien');
 
 /** Mehrere Läufe nacheinander: Jede Runde der Folge beginnt mit der besten, ihr Rest steht am Ende. */
 export const beauftrageBatch = (batch: {

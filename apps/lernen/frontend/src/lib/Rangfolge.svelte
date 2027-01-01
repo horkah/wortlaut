@@ -1,7 +1,8 @@
 <script lang="ts">
   /**
-   * Die Strategien dieses Sprechers, die beste zuerst
-   * (`services/strategien.py`).
+   * Die Strategien, die beste zuerst - nach den Läufen dieses Sprechers oder
+   * nach dem Gesamtwissen (`services/strategien.py`). Dort fehlt die WER: Sie
+   * gehört immer zu einer Stimme.
    *
    * Gezeigt wird alles, was gerechnet ist, und von den Vorschlägen nur, was
    * ein Batch mitnähme. `gewaehlt` hebt hervor, was im Batch steht.
@@ -35,7 +36,7 @@
 </script>
 
 <h3
-  use:erklaert={'Welche Strategie bei dieser Stimme bisher am wenigsten Fehler machte. Verglichen wird auf gemeinsamen Aufnahmen, und jeder Lauf zählt auch für die Strategien, mit denen er Optionen teilt. Ein einzelner guter Lauf wiegt deshalb weniger als zwei. Was noch nie gerechnet wurde, steht hinter dem Bewährten.'}
+  use:erklaert={`Welche Strategie ${befund.gesamtwissen ? 'insgesamt' : 'bei dieser Stimme'} bisher am wenigsten Fehler machte. Verglichen wird auf gemeinsamen Aufnahmen, und jeder Lauf zählt auch für die Strategien, mit denen er Optionen teilt. Ein einzelner guter Lauf wiegt deshalb weniger als zwei. Was noch nie gerechnet wurde, steht hinter dem Bewährten.`}
 >
   Rangfolge
 </h3>
@@ -49,12 +50,14 @@
     <thead>
       <tr>
         <th scope="col">Strategie</th>
-        <th
-          scope="col"
-          class="zahl"
-          use:erklaert={'Die erwartete WER auf den verglichenen Aufnahmen - geschätzt aus allen Läufen, also nicht genau die Zahl eines einzelnen.'}
-          >WER</th
-        >
+        {#if !befund.gesamtwissen}
+          <th
+            scope="col"
+            class="zahl"
+            use:erklaert={'Die erwartete WER auf den verglichenen Aufnahmen - geschätzt aus allen Läufen, also nicht genau die Zahl eines einzelnen.'}
+            >WER</th
+          >
+        {/if}
         <th
           scope="col"
           class="zahl"
@@ -81,7 +84,11 @@
               <code>{strategie.code}</code>
             {/if}
           </th>
-          <td class="zahl">{strategie.wer === null ? '–' : strategie.wer.toFixed(3).replace('.', ',')}</td>
+          {#if !befund.gesamtwissen}
+            <td class="zahl"
+              >{strategie.wer === null ? '–' : strategie.wer.toFixed(3).replace('.', ',')}</td
+            >
+          {/if}
           <td class="zahl">
             {#if beste}
               die beste
@@ -108,7 +115,8 @@
 {#if befund.laeufe}
   <p class="gedaempft klein">
     {befund.laeufe}
-    {befund.laeufe === 1 ? 'Lauf' : 'Läufe'}, verglichen auf {befund.aufnahmen} Aufnahmen{#if befund.ohne_vergleich}; {befund.ohne_vergleich}
+    {befund.laeufe === 1 ? 'Lauf' : 'Läufe'}{#if befund.aufnahmen !== null}, verglichen auf {befund.aufnahmen}
+      Aufnahmen{/if}{#if befund.ohne_vergleich}; {befund.ohne_vergleich}
       ohne gemeinsame Aufnahmen{/if}.
   </p>
 {/if}

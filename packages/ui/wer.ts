@@ -54,7 +54,7 @@ export interface Wer {
    * (`wortlaut/sprachen.py`).
    */
   sprache: string | null;
-  /** Training beauftragen, neu starten, Läufe samt Modell löschen, Fehlerprotokoll. */
+  /** Training beauftragen, neu starten, Läufe samt Modell löschen, Gesamtwissen, Fehlerprotokoll. */
   trainieren: Exclude<Recht, 'unbekannt'>;
   /** Aufnahmen bearbeiten in „hören" - zuschneiden, teilen, berichtigen. */
   bearbeiten: Exclude<Recht, 'unbekannt'>;
