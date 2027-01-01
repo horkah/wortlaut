@@ -140,6 +140,8 @@ export type Lauf = {
   haengt: boolean;
   /** Sekunden ohne Schreiben, nur bei `laeuft`. */
   stillstand_s: number | null;
+  /** Der wievielte Lauf in welchem Batch; `null` bei einem einzeln bestellten. */
+  batch: { kennung: string; stelle: number; von: number } | null;
 };
 
 export type Punkt = {
@@ -385,6 +387,67 @@ export type Bestellung = {
 export const beauftrage = (bestellung: Bestellung) =>
   anfrage<Lauf>('/laeufe', {
     ...alsJson(bestellung),
+    headers: mitSchluessel(['trainer'], { 'Content-Type': 'application/json' }),
+  });
+
+/** Ein relativer Abstand der WER mit 95-%-Bereich: `-0.1` heißt ein Zehntel weniger Fehler. */
+export type Abstand = { wert: number; unten: number; oben: number };
+
+/** Eine Strategie aus der Trainingsgeschichte oder ein Vorschlag - sie trägt ihre Bestellung. */
+export type Strategie = Bestellung & {
+  code: string;
+  /** Wie oft gerechnet; null bei einem Vorschlag. */
+  laeufe: number;
+  /** Wie viele Faltungen dabei abstürzten. */
+  abstuerze: number;
+  /** Gegen die beste. */
+  abstand: Abstand;
+  deutlich_schlechter: boolean;
+  /** Die erwartete WER auf den verglichenen Aufnahmen; `null`, solange nichts gerechnet ist. */
+  wer: number | null;
+  dauer_s: number | null;
+  /** Warum sie sich nicht bestellen lässt; leer, wenn doch. */
+  gesperrt: string;
+};
+
+/** Was eine Option bei diesem Sprecher gegenüber der Vorgabe ihrer Achse ausmacht. */
+export type Wirkung = {
+  feld: string;
+  wert: string;
+  laeufe: number;
+  vorgabe: boolean;
+  /** `null`, solange kein Lauf mit ihr einem ohne sie gegenübersteht. */
+  abstand: Abstand | null;
+};
+
+/** Was die Läufe dieses Sprechers über seine Strategien sagen (`services/strategien.py`). */
+export type Befund = {
+  /** Die beste zuerst, dann die übrigen in der Reihenfolge eines Batches. */
+  strategien: Strategie[];
+  wirkungen: Wirkung[];
+  laeufe: number;
+  ohne_vergleich: number;
+  aufnahmen: number;
+  vorgabe: {
+    beste_mal: number;
+    folge_mal: number;
+    folge_anzahl: number;
+    wiederholungen_hoechstens: number;
+    folge_hoechstens: number;
+  };
+};
+
+export const befund = () => anfrage<Befund>('/strategien');
+
+/** Mehrere Läufe nacheinander: Jede Runde der Folge beginnt mit der besten, ihr Rest steht am Ende. */
+export const beauftrageBatch = (batch: {
+  beste: Bestellung;
+  folge: Bestellung[];
+  beste_mal: number;
+  folge_mal: number;
+}) =>
+  anfrage<Lauf[]>('/batch', {
+    ...alsJson(batch),
     headers: mitSchluessel(['trainer'], { 'Content-Type': 'application/json' }),
   });
 

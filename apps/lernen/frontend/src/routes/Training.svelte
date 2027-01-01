@@ -18,16 +18,22 @@
   import { onMount } from 'svelte';
   import {
     beauftrage as beauftrageLauf,
+    befund as ladeBefund,
     halteAn,
     starteNeu,
     laeufe as ladeLaeufe,
+    type Befund,
     type Grundmodell,
     type Lauf,
     type Laufliste,
+    type Strategie,
     type Wahl,
   } from '../lib/api';
   import Papierkorb from '$ui/Papierkorb.svelte';
   import Aufteilung from '../lib/Aufteilung.svelte';
+  import Batch from '../lib/Batch.svelte';
+  import Equalizer, { type Regler } from '../lib/Equalizer.svelte';
+  import Rangfolge from '../lib/Rangfolge.svelte';
   import { darfLoeschen, loescheNachRueckfrage } from '../lib/laufloeschen';
   import { setzeTrainingswahl, trainingswahl } from '../lib/trainingswahl';
   import { LAUF_ROUTE, gehZu, lage } from '../lib/zustand.svelte';
@@ -124,6 +130,37 @@
   // (`$ui/schluessel.svelte`).
   const darfTrainieren = $derived(lage.trainieren === 'gilt');
 
+  // Einen Lauf bestellen oder mehrere nacheinander. Den Batch gibt es nur mit
+  // Trainerschlüssel: Ohne ihn gäbe es darin nichts zu tun.
+  let gewaehlteArt = $state<'einzeln' | 'batch'>('einzeln');
+  const art = $derived(darfTrainieren ? gewaehlteArt : 'einzeln');
+
+  // Was die Läufe über die Strategien sagen - neu geholt, sobald einer endet
+  // oder Aufnahmen dazukommen, nicht im Takt der Liste.
+  let befund = $state<Befund | null>(null);
+  let befundFehler = $state('');
+  let folgeAnzahl = $state(0);
+  const beendete = $derived(
+    daten?.bereit
+      ? [
+          daten.aufnahmen_jetzt,
+          ...daten.laeufe
+            .filter((lauf) => lauf.status === 'fertig' || lauf.status === 'gescheitert')
+            .map((lauf) => lauf.job_id),
+        ].join()
+      : '',
+  );
+  $effect(() => {
+    if (!beendete) return;
+    ladeBefund()
+      .then((neu) => {
+        if (!befund) folgeAnzahl = neu.vorgabe.folge_anzahl;
+        befund = neu;
+        befundFehler = '';
+      })
+      .catch((ursache) => (befundFehler = fehlertext(ursache)));
+  });
+
   const laeufe = $derived(daten?.laeufe ?? []);
   const arbeitet = $derived(laeufe.some((lauf) => lauf.status === 'laeuft'));
   const wartend = $derived(laeufe.filter((lauf) => lauf.status === 'wartet').length);
@@ -131,13 +168,20 @@
   // Was hier als Karte steht: alles außer den fertigen Läufen - die sind
   // Modelle und stehen in der Modelltafel, samt Weg in die Einzelansicht.
   // Die rechnenden und wartenden zuerst, danach gescheiterte und
-  // zurückgenommene; innerhalb dessen bleibt die Reihenfolge des Servers.
+  // zurückgenommene. Die wartenden in der Reihenfolge, in der sie drankommen,
+  // die übrigen in der des Servers.
   const RANG: Record<string, number> = { laeuft: 0, wartet: 1 };
   const offeneLaeufe = $derived(
     laeufe
       .filter((lauf) => lauf.status !== 'fertig')
       .map((lauf, stelle) => ({ lauf, stelle }))
-      .sort((a, b) => (RANG[a.lauf.status] ?? 2) - (RANG[b.lauf.status] ?? 2) || a.stelle - b.stelle)
+      .sort(
+        (a, b) =>
+          (RANG[a.lauf.status] ?? 2) - (RANG[b.lauf.status] ?? 2) ||
+          (a.lauf.status === 'wartet'
+            ? a.lauf.job_id.localeCompare(b.lauf.job_id)
+            : a.stelle - b.stelle),
+      )
       .map(({ lauf }) => lauf),
   );
 
@@ -190,57 +234,76 @@
       'Ob jede Erkennung mit einer Liste der Wörter beginnt, die für diese Person einschlägig sind. Die einzige Wahl ohne Training: Sie wirkt beim Hören, überall, wo der Stand hört.',
   };
 
-  type Regler = {
-    schluessel: string;
-    code: string;
+  // Je Achse ihr Titel, ihr Feld im Auftrag, was zur Wahl steht und was ein
+  // Lauf oder eine Strategie gewählt hat.
+  type Achse = {
     titel: string;
-    erklaerung: string;
-    anzahl: number;
+    feld: string;
+    wahlen: (Wahl | Grundmodell)[];
+    wert: (lauf: Lauf) => string;
   };
 
-  const achsen = $derived.by((): [string, (Wahl | Grundmodell)[], (lauf: Lauf) => string][] =>
-    daten
-      ? [
-          ['Grundmodell', daten.grundmodelle, (lauf) => lauf.basismodell],
-          ['Methode', daten.methoden, (lauf) => lauf.methode],
-          ['LoRA-Ziele', daten.lora_ziele, (lauf) => lauf.lora_ziele],
-          ['LoRA-Rang', daten.lora_raenge, (lauf) => lauf.lora_rang],
-          ['Auswahl', daten.auswahlen, (lauf) => lauf.auswahl],
-          ['Korrekturen', daten.korrekturgewichte, (lauf) => lauf.korrekturgewicht],
-          ['Selbsttraining', daten.selbsttraininge, (lauf) => lauf.selbsttraining],
-          ['Epochen', daten.dauern, (lauf) => lauf.dauer],
-          ['Steuergröße', daten.steuerungen, (lauf) => lauf.steuerung],
-          ['Fenster', daten.fenster, (lauf) => lauf.fenster],
-          ['Augmentierung', daten.augmentierungen, (lauf) => lauf.augmentierung],
-          ['Tempo', daten.tempi, (lauf) => lauf.tempowahl],
-          ['Abschluss', daten.abschluesse, (lauf) => lauf.abschluss],
-          ['Kontext', daten.kontexte, (lauf) => lauf.kontext],
-        ]
-      : [],
-  );
+  const achsen = $derived.by((): Achse[] => {
+    if (!daten) return [];
+    const achse = (
+      titel: string,
+      feld: string,
+      wahlen: (Wahl | Grundmodell)[],
+      wert: (lauf: Lauf) => string,
+    ): Achse => ({ titel, feld, wahlen, wert });
+    return [
+      achse('Grundmodell', 'grundmodell', daten.grundmodelle, (lauf) => lauf.basismodell),
+      achse('Methode', 'methode', daten.methoden, (lauf) => lauf.methode),
+      achse('LoRA-Ziele', 'lora_ziele', daten.lora_ziele, (lauf) => lauf.lora_ziele),
+      achse('LoRA-Rang', 'lora_rang', daten.lora_raenge, (lauf) => lauf.lora_rang),
+      achse('Auswahl', 'auswahl', daten.auswahlen, (lauf) => lauf.auswahl),
+      achse('Korrekturen', 'korrekturgewicht', daten.korrekturgewichte, (lauf) => lauf.korrekturgewicht),
+      achse('Selbsttraining', 'selbsttraining', daten.selbsttraininge, (lauf) => lauf.selbsttraining),
+      achse('Epochen', 'dauer', daten.dauern, (lauf) => lauf.dauer),
+      achse('Steuergröße', 'steuerung', daten.steuerungen, (lauf) => lauf.steuerung),
+      achse('Fenster', 'fenster', daten.fenster, (lauf) => lauf.fenster),
+      achse('Augmentierung', 'augmentierung', daten.augmentierungen, (lauf) => lauf.augmentierung),
+      achse('Tempo', 'tempowahl', daten.tempi, (lauf) => lauf.tempowahl),
+      achse('Abschluss', 'abschluss', daten.abschluesse, (lauf) => lauf.abschluss),
+      achse('Kontext', 'kontext', daten.kontexte, (lauf) => lauf.kontext),
+    ];
+  });
 
   /** Wie viele gezählte Modelle jede Option gewählt haben, die Vorgaben eingeschlossen. */
   const anzahlen = $derived(
     new Map(
-      achsen.flatMap(([achse, wahlen, wert]) =>
+      achsen.flatMap(({ titel, wahlen, wert }) =>
         wahlen.map((wahl): [string, number] => [
-          `${achse}/${wahl.schluessel}`,
+          `${titel}/${wahl.schluessel}`,
           gezaehlt.filter((lauf) => wert(lauf) === wahl.schluessel).length,
         ]),
       ),
     ),
   );
 
+  const wirkungen = $derived(
+    new Map(
+      (befund?.wirkungen ?? []).map((wirkung) => [
+        `${wirkung.feld}/${wirkung.wert}`,
+        wirkung.abstand,
+      ]),
+    ),
+  );
+  // Nur eine gerechnete ist die beste; ohne Lauf steht vorn bloß die Vorgabe.
+  const beste = $derived(befund?.strategien.find((strategie) => strategie.laeufe > 0));
+
   const regler = $derived(
-    achsen.flatMap(([achse, wahlen]): Regler[] =>
+    achsen.flatMap(({ titel, feld, wahlen }): Regler[] =>
       wahlen
         .filter((wahl) => wahl.code)
         .map((wahl) => ({
-          schluessel: `${achse}/${wahl.schluessel}`,
+          schluessel: `${titel}/${wahl.schluessel}`,
           code: wahl.code,
-          titel: `${achse}: ${wahl.name}`,
+          titel: `${titel}: ${wahl.name}`,
           erklaerung: wahl.erklaerung,
-          anzahl: anzahlen.get(`${achse}/${wahl.schluessel}`) ?? 0,
+          anzahl: anzahlen.get(`${titel}/${wahl.schluessel}`) ?? 0,
+          inBester: beste?.[feld as keyof Strategie] === wahl.schluessel,
+          wirkung: wirkungen.get(`${feld}/${wahl.schluessel}`) ?? null,
         })),
     ),
   );
@@ -256,14 +319,22 @@
     return `${Math.round((anzahl / gezaehlt.length) * 100)}\u00a0%`;
   }
 
-  // Wie viele Streifen ein Balken hat - einer steht für zehn Prozent. Mehr
-  // Streifen auf derselben Höhe würden zu dünn, um sie noch zu trennen.
-  const STREIFEN = 10;
-
-  /** Wie viele Streifen leuchten. Wer überhaupt gewählt wurde, bekommt einen. */
-  function leuchtend(anzahl: number): number {
-    if (!anzahl || !gezaehlt.length) return 0;
-    return Math.max(1, Math.round((anzahl / gezaehlt.length) * STREIFEN));
+  /** Eine Strategie aus der Rangfolge in die Bestellung stellen. */
+  function uebernimm(strategie: Strategie) {
+    grundmodell = strategie.grundmodell === daten?.basismodell ? '' : strategie.grundmodell;
+    methode = strategie.methode;
+    loraZiele = strategie.lora_ziele;
+    loraRang = strategie.lora_rang;
+    auswahl = strategie.auswahl;
+    korrekturgewicht = strategie.korrekturgewicht;
+    selbsttraining = strategie.selbsttraining;
+    abschluss = strategie.abschluss;
+    augmentierung = strategie.augmentierung;
+    dauer = strategie.dauer;
+    steuerung = strategie.steuerung;
+    fenster = strategie.fenster;
+    tempowahl = strategie.tempowahl;
+    kontext = strategie.kontext;
   }
 
   /**
@@ -561,6 +632,7 @@
           {lauf.trainingsproben_geschaetzt ? '≈ ' : ''}{lauf.trainingsproben} Trainingsproben
           · {daten?.faltungen ?? 6} Faltungen
           {#if tempoErgebnis(lauf)} · {tempoErgebnis(lauf)}{/if}
+          {#if lauf.batch} · Batch, {lauf.batch.stelle} von {lauf.batch.von}{/if}
         </p>
 
         {#if lauf.haengt}
@@ -634,212 +706,236 @@
   {#if daten && !daten.bereit}
     <p>{daten.hinweis}</p>
   {:else if daten}
-    <!-- Die Reihenfolge der Felder ist die der Glieder im Optionscode
-         (`wortlaut/laeufe.optionscode`). -->
-    <div class="wahlen">
-      <fieldset>
-        <legend use:erklaert={ACHSE.Grundmodell}>Grundmodell</legend>
-        {#each daten.grundmodelle as wahl (wahl.schluessel)}
-          <label class="option">
-            <input
-              type="radio"
-              bind:group={grundmodell}
-              value={wahl.schluessel === daten.basismodell ? '' : wahl.schluessel}
-            />
-            {@render option(wahl, prozent('Grundmodell', wahl))}
-          </label>
-        {/each}
-      </fieldset>
-
-      <fieldset>
-        <legend use:erklaert={ACHSE.Methode}>Methode</legend>
-        {#each daten.methoden as wahl (wahl.schluessel)}
-          {@const geht = erlaubteMethoden.includes(wahl.schluessel)}
-          <label class="option" class:nichtmoeglich={!geht}>
-            <input
-              type="radio"
-              bind:group={methode}
-              value={wahl.schluessel}
-              disabled={!geht}
-            />
-            {@render option(
-              wahl,
-              prozent('Methode', wahl),
-              geht ? '' : `Mit ${gewaehltesGrundmodell?.name} nicht möglich (GPU-Speicher).`,
-            )}
-          </label>
-        {/each}
-      </fieldset>
-
-      <!-- Nur mit LoRA (`training/adapter.py`). -->
-      <fieldset disabled={!mitLora}>
-        <legend use:erklaert={ACHSE['LoRA-Ziele']}>LoRA-Ziele</legend>
-        {#each daten.lora_ziele as wahl (wahl.schluessel)}
-          {@const geht = loraGeht(wahl.schluessel, loraRang)}
-          <label class="option" class:nichtmoeglich={!mitLora || !geht}>
-            <input type="radio" bind:group={loraZiele} value={wahl.schluessel} disabled={!geht} />
-            {@render option(
-              wahl,
-              prozent('LoRA-Ziele', wahl),
-              geht
-                ? ''
-                : `Mit Rang ${loraRang} und ${gewaehltesGrundmodell?.name} nicht möglich (GPU-Speicher).`,
-            )}
-          </label>
-        {/each}
-      </fieldset>
-
-      <fieldset disabled={!mitLora}>
-        <legend use:erklaert={ACHSE['LoRA-Rang']}>LoRA-Rang</legend>
-        {#each daten.lora_raenge as wahl (wahl.schluessel)}
-          {@const geht = loraGeht(loraZiele, wahl.schluessel)}
-          <label class="option" class:nichtmoeglich={!mitLora || !geht}>
-            <input type="radio" bind:group={loraRang} value={wahl.schluessel} disabled={!geht} />
-            {@render option(
-              wahl,
-              prozent('LoRA-Rang', wahl),
-              geht
-                ? ''
-                : `Mit diesen Zielen und ${gewaehltesGrundmodell?.name} nicht möglich (GPU-Speicher).`,
-            )}
-          </label>
-        {/each}
-      </fieldset>
-
-      <!-- Beim Kern ist er der ganze Korpus des Laufs: Die übrigen Aufnahmen
-           sieht erst das Endmodell, in der Auswertung
-           (`wortlaut/laeufe.py`, „Die Auswahl"). -->
-      <fieldset>
-        <legend use:erklaert={ACHSE.Auswahl}>Auswahl</legend>
-        {#each daten.auswahlen as wahl (wahl.schluessel)}
-          <label class="option">
-            <input type="radio" bind:group={auswahl} value={wahl.schluessel} />
-            {@render option(wahl, prozent('Auswahl', wahl))}
-          </label>
-        {/each}
-      </fieldset>
-
-      <!-- Nur Korrekturen aus „schreiben"; Vorlagen zählen immer 1. -->
-      <fieldset>
-        <legend use:erklaert={ACHSE.Korrekturen}>Korrekturen</legend>
-        {#each daten.korrekturgewichte as wahl (wahl.schluessel)}
-          <label class="option">
-            <input type="radio" bind:group={korrekturgewicht} value={wahl.schluessel} />
-            {@render option(wahl, prozent('Korrekturen', wahl))}
-          </label>
-        {/each}
-      </fieldset>
-
-      <!-- Lernt nur mit, gemessen wird es nie (`training/selbsttraining.py`). -->
-      <fieldset>
-        <legend use:erklaert={ACHSE.Selbsttraining}>Selbsttraining</legend>
-        {#each daten.selbsttraininge as wahl (wahl.schluessel)}
-          <label class="option">
-            <input type="radio" bind:group={selbsttraining} value={wahl.schluessel} />
-            {@render option(wahl, prozent('Selbsttraining', wahl))}
-          </label>
-        {/each}
-      </fieldset>
-
-      <fieldset>
-        <legend use:erklaert={ACHSE.Epochen}>Epochen</legend>
-        {#each daten.dauern as wahl (wahl.schluessel)}
-          <label class="option">
-            <input type="radio" bind:group={dauer} value={wahl.schluessel} />
-            {@render option(wahl, prozent('Epochen', wahl))}
-          </label>
-        {/each}
-      </fieldset>
-
-      <!-- Wählt besten Checkpoint, Abbruch und α (`wortlaut/laeufe.py`,
-           „Wonach ausgewählt wird"). -->
-      <fieldset>
-        <legend use:erklaert={ACHSE.Steuergröße}>Steuergröße</legend>
-        {#each daten.steuerungen as wahl (wahl.schluessel)}
-          <label class="option">
-            <input type="radio" bind:group={steuerung} value={wahl.schluessel} />
-            {@render option(wahl, prozent('Steuergröße', wahl))}
-          </label>
-        {/each}
-      </fieldset>
-
-      <!-- Nur im Training; ausgeliefert wird immer mit 30 Sekunden
-           (`training/fenster.py`). -->
-      <fieldset>
-        <legend use:erklaert={ACHSE.Fenster}>Fenster</legend>
-        {#each daten.fenster as wahl (wahl.schluessel)}
-          <label class="option">
-            <input type="radio" bind:group={fenster} value={wahl.schluessel} />
-            {@render option(wahl, prozent('Fenster', wahl))}
-          </label>
-        {/each}
-      </fieldset>
-
-      <!-- Online, je Durchgang neu gewürfelt. -->
-      <fieldset>
-        <legend use:erklaert={ACHSE.Augmentierung}>Augmentierung</legend>
-        {#each daten.augmentierungen as wahl (wahl.schluessel)}
-          <label class="option">
-            <input type="radio" bind:group={augmentierung} value={wahl.schluessel} />
-            {@render option(wahl, prozent('Augmentierung', wahl))}
-          </label>
-        {/each}
-      </fieldset>
-
-      <fieldset>
-        <legend use:erklaert={ACHSE.Tempo}>Tempo</legend>
-        {#each daten.tempi as wahl (wahl.schluessel)}
-          <label class="option">
-            <input type="radio" bind:group={tempowahl} value={wahl.schluessel} />
-            {@render option(wahl, prozent('Tempo', wahl))}
-          </label>
-        {/each}
-      </fieldset>
-
-      <fieldset>
-        <legend use:erklaert={ACHSE.Abschluss}>Abschluss</legend>
-        {#each daten.abschluesse as wahl (wahl.schluessel)}
-          <label class="option">
-            <input type="radio" bind:group={abschluss} value={wahl.schluessel} />
-            {@render option(wahl, prozent('Abschluss', wahl))}
-          </label>
-        {/each}
-      </fieldset>
-
-      <!-- Wirkt nur beim Dekodieren, dort aber überall, wo der Stand hört
-           (`training/kontext.py`). -->
-      <fieldset>
-        <legend use:erklaert={ACHSE.Kontext}>Kontext</legend>
-        {#each daten.kontexte as wahl (wahl.schluessel)}
-          <label class="option">
-            <input type="radio" bind:group={kontext} value={wahl.schluessel} />
-            {@render option(wahl, prozent('Kontext', wahl))}
-          </label>
-        {/each}
-      </fieldset>
-    </div>
-
-    {#if !darfTrainieren}
-      <!-- Ein Lauf belegt die Karte für Stunden, und das soll nicht jeder
-           anstoßen können, der einen Aufnahmelink hat. -->
-      <p class="hinweise">
-        {lage.trainieren === 'falsch' ? 'Trainerschlüssel stimmt nicht' : 'Trainerschlüssel fehlt'}
-        - <a href="#{ZUGANGSDATEN_PFAD}">Zugangsdaten</a>
-      </p>
+    {#if darfTrainieren}
+      <div class="arten" role="group" aria-label="Was beauftragt wird">
+        <button
+          type="button"
+          class:aktiv={art === 'einzeln'}
+          aria-pressed={art === 'einzeln'}
+          onclick={() => (gewaehlteArt = 'einzeln')}>Ein Training</button
+        >
+        <button
+          type="button"
+          class:aktiv={art === 'batch'}
+          aria-pressed={art === 'batch'}
+          use:erklaert={'Mehrere Trainings nacheinander: die Strategie, die bei dieser Stimme bisher am besten war, am Anfang und am Ende, dazwischen die nächstbesten.'}
+          onclick={() => (gewaehlteArt = 'batch')}>Batch</button
+        >
+      </div>
     {/if}
 
-    <div class="reihe">
-      <button
-        class="knopf haupt"
-        onclick={bestelle}
-        disabled={bestellt === 'laeuft' || !darfTrainieren}
-      >
-        Training beauftragen
-      </button>
-      {#if gerechnetGenau.has(bestellschluessel)}
-        <span class="gedaempft">Schon gerechnet.</span>
+    {#if art === 'einzeln'}
+      <!-- Die Reihenfolge der Felder ist die der Glieder im Optionscode
+           (`wortlaut/laeufe.optionscode`). -->
+      <div class="wahlen">
+        <fieldset>
+          <legend use:erklaert={ACHSE.Grundmodell}>Grundmodell</legend>
+          {#each daten.grundmodelle as wahl (wahl.schluessel)}
+            <label class="option">
+              <input
+                type="radio"
+                bind:group={grundmodell}
+                value={wahl.schluessel === daten.basismodell ? '' : wahl.schluessel}
+              />
+              {@render option(wahl, prozent('Grundmodell', wahl))}
+            </label>
+          {/each}
+        </fieldset>
+
+        <fieldset>
+          <legend use:erklaert={ACHSE.Methode}>Methode</legend>
+          {#each daten.methoden as wahl (wahl.schluessel)}
+            {@const geht = erlaubteMethoden.includes(wahl.schluessel)}
+            <label class="option" class:nichtmoeglich={!geht}>
+              <input
+                type="radio"
+                bind:group={methode}
+                value={wahl.schluessel}
+                disabled={!geht}
+              />
+              {@render option(
+                wahl,
+                prozent('Methode', wahl),
+                geht ? '' : `Mit ${gewaehltesGrundmodell?.name} nicht möglich (GPU-Speicher).`,
+              )}
+            </label>
+          {/each}
+        </fieldset>
+
+        <!-- Nur mit LoRA (`training/adapter.py`). -->
+        <fieldset disabled={!mitLora}>
+          <legend use:erklaert={ACHSE['LoRA-Ziele']}>LoRA-Ziele</legend>
+          {#each daten.lora_ziele as wahl (wahl.schluessel)}
+            {@const geht = loraGeht(wahl.schluessel, loraRang)}
+            <label class="option" class:nichtmoeglich={!mitLora || !geht}>
+              <input type="radio" bind:group={loraZiele} value={wahl.schluessel} disabled={!geht} />
+              {@render option(
+                wahl,
+                prozent('LoRA-Ziele', wahl),
+                geht
+                  ? ''
+                  : `Mit Rang ${loraRang} und ${gewaehltesGrundmodell?.name} nicht möglich (GPU-Speicher).`,
+              )}
+            </label>
+          {/each}
+        </fieldset>
+
+        <fieldset disabled={!mitLora}>
+          <legend use:erklaert={ACHSE['LoRA-Rang']}>LoRA-Rang</legend>
+          {#each daten.lora_raenge as wahl (wahl.schluessel)}
+            {@const geht = loraGeht(loraZiele, wahl.schluessel)}
+            <label class="option" class:nichtmoeglich={!mitLora || !geht}>
+              <input type="radio" bind:group={loraRang} value={wahl.schluessel} disabled={!geht} />
+              {@render option(
+                wahl,
+                prozent('LoRA-Rang', wahl),
+                geht
+                  ? ''
+                  : `Mit diesen Zielen und ${gewaehltesGrundmodell?.name} nicht möglich (GPU-Speicher).`,
+              )}
+            </label>
+          {/each}
+        </fieldset>
+
+        <!-- Beim Kern ist er der ganze Korpus des Laufs: Die übrigen Aufnahmen
+             sieht erst das Endmodell, in der Auswertung
+             (`wortlaut/laeufe.py`, „Die Auswahl"). -->
+        <fieldset>
+          <legend use:erklaert={ACHSE.Auswahl}>Auswahl</legend>
+          {#each daten.auswahlen as wahl (wahl.schluessel)}
+            <label class="option">
+              <input type="radio" bind:group={auswahl} value={wahl.schluessel} />
+              {@render option(wahl, prozent('Auswahl', wahl))}
+            </label>
+          {/each}
+        </fieldset>
+
+        <!-- Nur Korrekturen aus „schreiben"; Vorlagen zählen immer 1. -->
+        <fieldset>
+          <legend use:erklaert={ACHSE.Korrekturen}>Korrekturen</legend>
+          {#each daten.korrekturgewichte as wahl (wahl.schluessel)}
+            <label class="option">
+              <input type="radio" bind:group={korrekturgewicht} value={wahl.schluessel} />
+              {@render option(wahl, prozent('Korrekturen', wahl))}
+            </label>
+          {/each}
+        </fieldset>
+
+        <!-- Lernt nur mit, gemessen wird es nie (`training/selbsttraining.py`). -->
+        <fieldset>
+          <legend use:erklaert={ACHSE.Selbsttraining}>Selbsttraining</legend>
+          {#each daten.selbsttraininge as wahl (wahl.schluessel)}
+            <label class="option">
+              <input type="radio" bind:group={selbsttraining} value={wahl.schluessel} />
+              {@render option(wahl, prozent('Selbsttraining', wahl))}
+            </label>
+          {/each}
+        </fieldset>
+
+        <fieldset>
+          <legend use:erklaert={ACHSE.Epochen}>Epochen</legend>
+          {#each daten.dauern as wahl (wahl.schluessel)}
+            <label class="option">
+              <input type="radio" bind:group={dauer} value={wahl.schluessel} />
+              {@render option(wahl, prozent('Epochen', wahl))}
+            </label>
+          {/each}
+        </fieldset>
+
+        <!-- Wählt besten Checkpoint, Abbruch und α (`wortlaut/laeufe.py`,
+             „Wonach ausgewählt wird"). -->
+        <fieldset>
+          <legend use:erklaert={ACHSE.Steuergröße}>Steuergröße</legend>
+          {#each daten.steuerungen as wahl (wahl.schluessel)}
+            <label class="option">
+              <input type="radio" bind:group={steuerung} value={wahl.schluessel} />
+              {@render option(wahl, prozent('Steuergröße', wahl))}
+            </label>
+          {/each}
+        </fieldset>
+
+        <!-- Nur im Training; ausgeliefert wird immer mit 30 Sekunden
+             (`training/fenster.py`). -->
+        <fieldset>
+          <legend use:erklaert={ACHSE.Fenster}>Fenster</legend>
+          {#each daten.fenster as wahl (wahl.schluessel)}
+            <label class="option">
+              <input type="radio" bind:group={fenster} value={wahl.schluessel} />
+              {@render option(wahl, prozent('Fenster', wahl))}
+            </label>
+          {/each}
+        </fieldset>
+
+        <!-- Online, je Durchgang neu gewürfelt. -->
+        <fieldset>
+          <legend use:erklaert={ACHSE.Augmentierung}>Augmentierung</legend>
+          {#each daten.augmentierungen as wahl (wahl.schluessel)}
+            <label class="option">
+              <input type="radio" bind:group={augmentierung} value={wahl.schluessel} />
+              {@render option(wahl, prozent('Augmentierung', wahl))}
+            </label>
+          {/each}
+        </fieldset>
+
+        <fieldset>
+          <legend use:erklaert={ACHSE.Tempo}>Tempo</legend>
+          {#each daten.tempi as wahl (wahl.schluessel)}
+            <label class="option">
+              <input type="radio" bind:group={tempowahl} value={wahl.schluessel} />
+              {@render option(wahl, prozent('Tempo', wahl))}
+            </label>
+          {/each}
+        </fieldset>
+
+        <fieldset>
+          <legend use:erklaert={ACHSE.Abschluss}>Abschluss</legend>
+          {#each daten.abschluesse as wahl (wahl.schluessel)}
+            <label class="option">
+              <input type="radio" bind:group={abschluss} value={wahl.schluessel} />
+              {@render option(wahl, prozent('Abschluss', wahl))}
+            </label>
+          {/each}
+        </fieldset>
+
+        <!-- Wirkt nur beim Dekodieren, dort aber überall, wo der Stand hört
+             (`training/kontext.py`). -->
+        <fieldset>
+          <legend use:erklaert={ACHSE.Kontext}>Kontext</legend>
+          {#each daten.kontexte as wahl (wahl.schluessel)}
+            <label class="option">
+              <input type="radio" bind:group={kontext} value={wahl.schluessel} />
+              {@render option(wahl, prozent('Kontext', wahl))}
+            </label>
+          {/each}
+        </fieldset>
+      </div>
+
+      {#if !darfTrainieren}
+        <!-- Ein Lauf belegt die Karte für Stunden, und das soll nicht jeder
+             anstoßen können, der einen Aufnahmelink hat. -->
+        <p class="hinweise">
+          {lage.trainieren === 'falsch' ? 'Trainerschlüssel stimmt nicht' : 'Trainerschlüssel fehlt'}
+          - <a href="#{ZUGANGSDATEN_PFAD}">Zugangsdaten</a>
+        </p>
       {/if}
-    </div>
+
+      <div class="reihe">
+        <button
+          class="knopf haupt"
+          onclick={bestelle}
+          disabled={bestellt === 'laeuft' || !darfTrainieren}
+        >
+          Training beauftragen
+        </button>
+        {#if gerechnetGenau.has(bestellschluessel)}
+          <span class="gedaempft">Schon gerechnet.</span>
+        {/if}
+      </div>
+    {:else if befund}
+      <Batch {befund} bind:folgeAnzahl beauftragt={hole} />
+    {:else if !befundFehler}
+      <p class="gedaempft">Wird geladen …</p>
+    {/if}
 
     {#if daten.aufnahmen_neu > 0 && daten.laeufe.some((lauf) => lauf.status === 'fertig')}
       <!-- Kein Knopf, der von selbst drückt: Ein Lauf belegt die Karte und
@@ -853,31 +949,16 @@
     {/if}
 
     {#if gezaehlt.length}
-      <!-- Wie oft jede Option gewählt ist, als Equalizer: ein Balken aus
-           Streifen je Option, darunter ihr Glied im Optionscode. Ohne Zahlen -
-           es geht um das Bild, wo schon viel gerechnet ist und wo kaum etwas. -->
-      <div class="equalizer" role="list" aria-label="Wie oft jede Option gewählt ist">
-        {#each regler as eintrag (eintrag.schluessel)}
-          {@const an = leuchtend(eintrag.anzahl)}
-          <div
-            class="regler"
-            role="listitem"
-            use:erklaert={{ titel: eintrag.titel, text: eintrag.erklaerung }}
-            aria-label="{eintrag.titel}: {eintrag.anzahl} von {gezaehlt.length}"
-          >
-            <div class="saeule" aria-hidden="true">
-              {#each { length: STREIFEN } as _, stufe}
-                <span
-                  class="streifen"
-                  class:an={stufe < an}
-                  style="--stufe: {stufe / (STREIFEN - 1)}"
-                ></span>
-              {/each}
-            </div>
-            <code class="glied">{eintrag.code}</code>
-          </div>
-        {/each}
-      </div>
+      <Equalizer {regler} gesamt={gezaehlt.length} />
+    {/if}
+    {#if befundFehler}
+      <p class="fehler">{befundFehler}</p>
+    {:else if befund && (befund.laeufe || art === 'batch')}
+      <Rangfolge
+        {befund}
+        gewaehlt={art === 'batch' ? folgeAnzahl : 0}
+        uebernimm={art === 'einzeln' ? uebernimm : null}
+      />
     {/if}
   {:else}
     <p class="gedaempft">Wird geladen …</p>
@@ -1015,50 +1096,31 @@
     font-size: 0.9rem;
   }
 
-  /* Alle Säulen gleich breit und im gleichen Abstand, breiter als das
-     eingerahmte Glied darunter. Auf einem schmalen Gerät bricht die Reihe
-     in eine zweite Zeile um, statt seitlich zu scrollen. */
-  .equalizer {
+  /* Zwei Wege zum selben Ziel, aussehend wie die Ansichten der Kopfleiste. */
+  .arten {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.8rem 0.5rem;
-    margin-top: 1.2rem;
+    gap: 0.3rem;
+    margin-bottom: 1rem;
   }
 
-  .regler {
-    flex: none;
-    width: 1.9rem;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: 0.4rem;
+  .arten button {
+    padding: 0.35rem 0.8rem;
+    border: none;
+    border-radius: 0.4rem;
+    background: none;
+    color: var(--akzent);
+    font: inherit;
+    font-size: 0.95rem;
+    cursor: pointer;
   }
 
-  /* Von unten nach oben gefüllt: Die Streifen stehen umgekehrt im Fluss, der
-     erste ist der unterste. */
-  .saeule {
-    width: 100%;
-    display: flex;
-    flex-direction: column-reverse;
-    gap: 0.1rem;
+  .arten button:hover,
+  .arten button.aktiv {
+    background: var(--akzent-hell);
   }
 
-  .streifen {
-    height: 0.2rem;
-    border-radius: 1px;
-    background: var(--rand);
-    opacity: 0.45;
-  }
-
-  /* Nach oben kräftiger, wie bei einem Pegel - dieselbe Farbe, keine Ampel:
-     Häufig ist hier weder gut noch schlecht. */
-  .streifen.an {
-    background: var(--akzent);
-    opacity: calc(0.5 + 0.5 * var(--stufe));
-  }
-
-  .regler .glied {
-    margin: 0;
+  .arten button.aktiv {
+    font-weight: 600;
   }
 
   .laeufe {
