@@ -1,7 +1,7 @@
 # Der Trainings-Container: das, was auf der Karte läuft.
 #
 # Ein eigenes Abbild und nicht das der Apps, aus einem einzigen Grund: torch
-# mit CUDA wiegt gut drei Gigabyte. Der Webdienst braucht davon nichts und soll
+# mit CUDA wiegt mehrere Gigabyte. Der Webdienst braucht davon nichts und soll
 # in Sekunden neu starten; dieses Abbild wird einmal gebaut und läuft dann
 # monatelang. Verbunden sind beide nur über das Datenverzeichnis - der Läufer
 # holt sich Aufträge aus `data/snapshots/` (siehe `wortlaut/laeufe.py`).
@@ -13,15 +13,12 @@
 # Das Profil ist Absicht: Wer keine Karte hat, soll `docker compose up` nicht
 # an einem Dienst scheitern sehen, den er nie benutzt.
 
-# Dieselbe Grundlage wie das Abbild der Apps, und das ist eine bewusste Wahl
-# gegen das naheliegende `pytorch/pytorch`: Jenes bringt CUDA und torch fertig
-# mit, aber mit Python 3.11 - dieses Projekt verlangt 3.12 (`pyproject.toml`).
-# Die geteilte Bibliothek `wortlaut` liefe dann hier auf einer anderen Fassung
-# als in jedem anderen Container. Ein Unterschied, der lange nichts tut und
-# dann etwas Unerklärliches.
+# Dieselbe Grundlage wie das Abbild der Apps und nicht das naheliegende
+# `pytorch/pytorch`: So läuft die geteilte Bibliothek `wortlaut` überall auf
+# derselben Fassung von Python.
 #
-# CUDA kommt stattdessen aus den torch-Rädern selbst: Sie tragen die nötigen
-# Bibliotheken bei sich, und auf dem Wirt genügt der Treiber.
+# CUDA kommt mit torch als Python-Rad, auf dem Wirt genügt der Treiber - ab 525,
+# denn torch rechnet mit CUDA 12.
 FROM python:3.12-slim
 
 # ffmpeg braucht faster-whisper zum Einlesen der Testaufnahmen.
@@ -31,48 +28,37 @@ RUN apt-get update \
 
 WORKDIR /srv/wortlaut
 
-# torch zuerst und in einer eigenen Schicht: Es ist mit Abstand der größte
-# Brocken, und so wird er beim nächsten Bau nicht noch einmal geladen, nur
-# weil sich eine Zeile Python geändert hat. `cu121` passt zu Turing (RTX 2080
-# Ti, Rechenfähigkeit 7.5) und läuft unter jedem Treiber ab 12.1.
+# Nur die Gruppe `training` aus pyproject.toml, in den Fassungen aus uv.lock. Die
+# Gründe für Ober- und Untergrenzen stehen dort. `--only-group` lässt die
+# Abhängigkeiten der Web-Apps weg (fastapi, uvicorn, anthropic), die hier nichts
+# zu suchen haben.
 #
-# Der Mount ist der Radspeicher von pip - außerhalb des Abbilds, also ohne
-# Gewicht darin. Er ist die Versicherung gegen den Tag, an dem diese Schicht
-# doch neu gebaut wird: Dann kommen die zweieinhalb Gigabyte von der Platte
-# und nicht aus dem Netz. Ein `--no-cache-dir` spart im Abbild kein Byte, es
-# erzwingt nur den Weg ins Netz.
-RUN --mount=type=cache,target=/root/.cache/pip \
-        pip install \
-        --index-url https://download.pytorch.org/whl/cu121 \
-        "torch==2.5.1"
+# Die Mounts wie beim Abbild der Apps, mit demselben Radspeicher: Ändert sich eine
+# Fassung, kommt das Übrige - samt den Gigabyte von torch - von der Platte und
+# nicht aus dem Netz.
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_LINK_MODE=copy \
+    UV_COMPILE_BYTECODE=1 \
+    PATH=/opt/venv/bin:$PATH
+COPY pyproject.toml uv.lock ./
+RUN --mount=from=astral/uv:0.11,source=/uv,target=/usr/local/bin/uv \
+    --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --only-group training
 
-# `transformers` und `peft` für das Training, `faster-whisper` für die
-# Bewertung danach, `ctranslate2` für die Umwandlung dazwischen (es kommt mit
-# faster-whisper). Die Versionsuntergrenzen sind keine Zier: `transformers`
-# hat die Schnittstelle des Trainers mehrfach umgebaut, und
-# `Seq2SeqTrainer.compute_loss` bekommt erst ab 4.46 das Argument
-# `num_items_in_batch`, auf das der gewichtete Verlust in `finetune.py`
-# eingestellt ist. `av` ist gedeckelt wie in pyproject.toml (Extra `asr`).
-RUN --mount=type=cache,target=/root/.cache/pip \
-        pip install \
-        "transformers>=4.46,<5" \
-        "peft>=0.13" \
-        "accelerate>=1.0" \
-        "faster-whisper>=1.1" \
-        "av<19" \
-        "pyyaml>=6" \
-        "sqlalchemy>=2.0" \
-        "pydantic-settings>=2.4"
+# CTranslate2 wandelt um und misst in diesem Abbild, oft in einem Prozess ohne
+# torch - dann lädt ihm niemand cuBLAS vor. Die Räder liegen nicht dort, wo der
+# Lader sucht.
+ENV LD_LIBRARY_PATH=/opt/venv/lib/python3.12/site-packages/nvidia/cublas/lib
 
 # Nur, was der Trainer wirklich braucht. Die Apps „hören" und „schreiben"
 # liegen nicht in diesem Abbild - es gibt keinen Weg, auf dem dieser Container
 # eine ihrer Anfragen beantwortete.
-COPY packages ./packages
+COPY packages/wortlaut ./packages/wortlaut
 COPY apps/lernen ./apps/lernen
 
 # Die geteilte Bibliothek und die App über den Suchpfad und nicht über eine
-# Installation: `pip install -e .` zöge die Abhängigkeiten der Web-Apps mit
-# herein (fastapi, uvicorn, anthropic), die hier nichts zu suchen haben.
+# Installation: Die zöge die Abhängigkeiten der Web-Apps mit herein.
 ENV PYTHONPATH=/srv/wortlaut:/srv/wortlaut/packages/wortlaut/src
 
 # Die Modelldateien landen in einem eigenen Ablagepfad und nicht im Abbild;

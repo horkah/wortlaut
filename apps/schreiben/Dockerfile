@@ -1,9 +1,10 @@
 # Zwei Stufen: Frontend bauen, dann in das Python-Abbild legen.
-FROM node:22-slim AS frontend
+FROM node:24-slim AS frontend
 WORKDIR /bau
 COPY apps/schreiben/frontend/package*.json ./apps/schreiben/frontend/
 # `npm ci` statt `npm install`: baut genau das, was in package-lock.json steht.
-RUN cd apps/schreiben/frontend && npm ci
+RUN --mount=type=cache,target=/root/.npm,id=npm-schreiben \
+    cd apps/schreiben/frontend && npm ci
 COPY packages/ui ./packages/ui
 # Die Kopfzeile bindet das Zeichen als Quelltext ein
 # (packages/ui/Kopfleiste.svelte) - ohne assets/ bricht der Bau ab.
@@ -18,13 +19,25 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /srv/wortlaut
-COPY pyproject.toml README.md LICENSE ./
-COPY packages ./packages
+# Abhängigkeiten in den Fassungen aus uv.lock, in einer eigenen Schicht vor dem
+# Code - wie im Dockerfile an der Wurzel.
+# `asr` ist faster-whisper (siehe pyproject.toml). Es steht dort nicht bei den
+# Grundabhängigkeiten, weil es CTranslate2 und Modelldateien nachzieht.
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_LINK_MODE=copy \
+    UV_COMPILE_BYTECODE=1 \
+    PATH=/opt/venv/bin:$PATH
+COPY pyproject.toml uv.lock ./
+RUN --mount=from=astral/uv:0.11,source=/uv,target=/usr/local/bin/uv \
+    --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-default-groups --no-install-project --extra asr
+COPY README.md LICENSE ./
+COPY packages/wortlaut ./packages/wortlaut
+RUN --mount=from=astral/uv:0.11,source=/uv,target=/usr/local/bin/uv \
+    --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-default-groups --no-editable --extra asr
 COPY apps/schreiben ./apps/schreiben
-# `.[asr]` ist das Projekt samt faster-whisper (siehe pyproject.toml). Es
-# steht dort nicht bei den Grundabhängigkeiten, weil es CTranslate2 und
-# Modelldateien nachzieht und allein von dieser App gebraucht wird.
-RUN pip install --no-cache-dir ".[asr]"
 
 COPY --from=frontend /bau/apps/schreiben/frontend/dist ./apps/schreiben/frontend/dist
 
