@@ -12,7 +12,7 @@ Art. 9 DSGVO. Das bestimmt den Aufbau, nicht nur einen Hinweistext.
 | Diktate von „schreiben" | `…/diktate/<sprecher_id>/` | Arbeitsstand bis zur Übergabe |
 | Laufverzeichnisse | `…/snapshots/<job_id>/` | Manifest mit Texten, markiert mit `sprecher.txt` |
 | Modellstände | `…/modelle/<sprecher_id>/` | tragen Stimmcharakteristik |
-| Register der Läufe | `…/lernen/<sprecher_id>/register.sqlite` | Texte, erkannte Texte und Messwerte jedes Laufs, auch gelöschter; zur wissenschaftlichen Auswertung und für die Rangfolge der Trainingsstrategien, pseudonym: Kennung statt Name, kein Audio |
+| Register der Läufe | `…/lernen/<sprecher_id>/register.sqlite` | Texte, erkannte Texte und Messwerte jedes Laufs, auch gelöschter; zur wissenschaftlichen Auswertung und für die Rangfolge der Trainingsstrategien, auch [über alle Sprecher](lernen.md#das-gesamtwissen), pseudonym: Kennung statt Name, kein Audio |
 | Fehlerprotokoll | `…/protokoll/fehler.jsonl` | Warnungen und Fehler, sieben Tage; Kennungen und Pfade, nur für Aufsicht, Verwaltung und Trainerschlüssel |
 
 Alles zu einer Person liegt unter Verzeichnissen mit ihrer Kennung - die
@@ -69,6 +69,13 @@ Anfragen nicht ab; das Bild liegt nur für die Dauer der Anfrage im Speicher.
 - **Der Trainings-Container schickt nichts hinaus.** Aus dem Netz holt er
   nur die Grundmodelle, mit Ollama spricht er nur, um die Karte freizubekommen;
   Aufnahmen und Texte liest und schreibt er allein im Datenverzeichnis.
+- **Das Gesamtwissen nennt niemanden.** In „lernen" kann, wer den
+  Trainerschlüssel hat, die Trainingsstrategien nach den Läufen aller Sprecher
+  ordnen lassen. Er sieht Optionscodes, Anzahlen, Abstände und geschätzte
+  Dauern, keine Namen, Kennungen, Texte, Aufnahmen oder Fehlerraten anderer
+  (`apps/lernen/tests/test_strategien.py`). Anonym im strengen Sinn ist das bei
+  sehr wenigen Sprechern nicht: Gibt es nur zwei, ergibt „alle" minus „eigene",
+  welche Optionen beim anderen gerechnet wurden.
 - **Kein Korpus öffnet sich über eine behauptete Kennung** - sie wird aus dem
   Zugang abgeleitet (siehe unten).
 

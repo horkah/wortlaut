@@ -340,13 +340,19 @@ Kürzel gehören zur besten Strategie. Darunter steht die **Rangfolge** der
 Strategien; ein Klick auf eine stellt ihre Optionen in der Bestellung ein.
 Woher beides kommt: [Welche Strategie die beste ist](#welche-strategie-die-beste-ist).
 
+**Gesamtwissen** ist ein Schalter oben in der Bestellung, sichtbar nur mit
+gültigem Trainerschlüssel. An stützen sich Anteile, Equalizer, Rangfolge und
+Batch auf die Läufe aller Sprecher, aus nur auf die dieser Stimme - siehe
+[Das Gesamtwissen](#das-gesamtwissen). Der Browser merkt sich die Stellung.
+
 **Batch** beauftragt mehrere Trainings nacheinander. Der Reiter erscheint nur,
 wenn der Trainerschlüssel gilt - siehe [Der Batch](#der-batch).
 
 **Beauftragen verlangt den Trainerschlüssel.** Eingetragen wird er unter
 „Zugangsdaten", wie der Bearbeitungsschlüssel, einmal für alle Apps
 (`packages/ui/schluessel.svelte.ts`). Er geht als `X-Trainer-Key` nur mit dem
-Auftrag, dem Batch, dem Neustart und dem Löschen hinaus - und mit der Auskunft
+Auftrag, dem Batch, dem Neustart, dem Löschen und der Frage nach dem
+Gesamtwissen hinaus - und mit der Auskunft
 `GET /api/zugang`, die sagt, ob er gilt. Danach richtet sich die Ansicht: Gilt
 er nicht, ist „Training beauftragen" gesperrt, und ein Satz verweist auf die
 Zugangsdaten. Ist `WORTLAUT_TRAINER_KEY` leer, sagt die Ansicht das und zeigt
@@ -413,7 +419,7 @@ steht in `auftrag.json` (`batch`) und auf seiner Karte.
 Eine **Strategie** ist alles, was sich bestellen lässt: Grundmodell, Methode
 und jede Achse. Was dem einen hilft, kann dem anderen schaden
 ([Wirkungsbericht](wirkungsbericht.md#42-lora-ziele-qv-bleibt-die-sichere-wahl)),
-deshalb zählen nur die Läufe dieses Sprechers, auch gelöschte: Sie stehen im
+deshalb zählen von sich aus nur die Läufe dieses Sprechers, auch gelöschte: Sie stehen im
 [Register](#das-register-der-läufe). Gerechnet wird in `services/strategien.py`,
 bei jedem Aufruf neu.
 
@@ -455,6 +461,37 @@ die Vorgabe.
 **Was die Rechnung nicht sieht:** ob zwei Optionen sich gegenseitig verstärken
 oder aufheben, außer wo genau diese Kombination gerechnet wurde, und was ein Lauf
 an Zeit kostet. Läufe mit Rauschkopie (`A`) zählen für ihre übrigen Optionen mit.
+
+### Das Gesamtwissen
+
+Wer bei einer Stimme anfängt, hat noch keine Läufe, aus denen sich etwas lernen
+ließe. Das Gesamtwissen nimmt deshalb die Läufe aller Sprecher zusammen. Die
+Rechnung ist dieselbe, mit drei Unterschieden:
+
+* **Jede Stimme hat ihren eigenen Bezugslauf.** Verglichen wird weiter nur auf
+  gemeinsamen Aufnahmen, also nie zwischen zwei Stimmen. Wer überhaupt mehr
+  Fehler macht, rückt dadurch keine Option in ein schlechtes Licht.
+* **Eine Option darf bei jeder Stimme anders wirken.** Gesucht ist, was über
+  alle gilt. Sind sich zwei Stimmen uneins, wird der Bereich breiter, statt dass
+  die mit mehr Läufen gewinnt.
+* **Es gibt keine WER**, nur Abstände: Eine WER gehört immer zu einer Stimme.
+
+Anteile und Balken zählen hier die ausgewerteten Läufe, bei der eigenen Stimme
+die Modelle der Modelltafel samt dem, was rechnet oder wartet. Was sich bestellen
+lässt, welche neuen Strategien zur Wahl stehen und wie lange etwas dauert,
+richtet sich weiter nach dem Korpus dieser Stimme. Trainiert wird immer nur auf
+ihren eigenen Aufnahmen; der Steckbrief nennt die gewählten Optionen, nicht,
+worauf die Wahl beruhte.
+
+**Woher das Wissen stammt, sagt es nicht.** Hinaus gehen Codes, Anzahlen,
+Abstände und geschätzte Dauern - keine Namen, Kennungen, Texte oder Aufnahmen,
+auch nicht, wie viele Stimmen dahinterstehen. Gespeichert wird nichts Neues:
+Gerechnet wird bei jedem Aufruf aus den Registern, und mit einem gelöschten
+Sprecher verschwindet sein Beitrag.
+
+Bei wenigen Sprechern ist das Gesamtwissen wenig mehr als das Wissen über diese
+wenigen. Widerspricht ihm die Rangfolge der eigenen Stimme mit mehreren Läufen,
+gilt die eigene.
 
 <a id="hilfe-lauf"></a>
 
@@ -744,7 +781,7 @@ fragt man mit `sqlite3`.
 
 ```
 make train SPEAKER=spr_7f2a RECIPE=whisper_lora [MODELL=large-v3] [ACHSEN="dauer=geduldig"]
-make batch SPEAKER=spr_7f2a [FOLGE=5] [BESTE_MAL=2] [FOLGE_MAL=1] [ZEIGEN=1]
+make batch SPEAKER=spr_7f2a [FOLGE=5] [BESTE_MAL=2] [FOLGE_MAL=1] [GESAMT=1] [ZEIGEN=1]
 make release JOB=job_01J8…
 ```
 
@@ -753,7 +790,8 @@ make release JOB=job_01J8…
 Lauf endet; gerechnet wird im Läufer. Das Rezept (`training/rezepte/`) nennt
 die Methode, `MODELL` das Grundmodell, die übrigen Achsen stehen auf ihrer
 Vorgabe. `scripts/batch.py` druckt die Rangfolge und beauftragt den
-[Batch](#der-batch); mit `ZEIGEN=1` nur das erste. `scripts/freigeben.py` gibt den Stand eines Laufs frei wie der Knopf
+[Batch](#der-batch); mit `ZEIGEN=1` nur das erste, mit `GESAMT=1` nach dem
+[Gesamtwissen](#das-gesamtwissen). `scripts/freigeben.py` gibt den Stand eines Laufs frei wie der Knopf
 unter **Modelle** (`services/freigabe.py`). Im Betrieb alle im Container,
 siehe [Betrieb](betrieb.md#der-trainer).
 
@@ -770,6 +808,7 @@ POST   /lernen/api/laeufe/{id}/abbruch      anhalten
 POST   /lernen/api/laeufe/{id}/neustart     neu starten, ersetzt ihn     + X-Trainer-Key
 DELETE /lernen/api/laeufe/{id}              löschen, samt Stand          + X-Trainer-Key
 GET    /lernen/api/strategien               Rangfolge und Wirkung jeder Option
+                                            ?gesamtwissen=true             + X-Trainer-Key
 POST   /lernen/api/batch                    mehrere Läufe nacheinander     + X-Trainer-Key
 GET    /lernen/api/modelle                  die Tafel
                                             ?intervall=aus|aufnahme&vergleich_mit=<ref>
