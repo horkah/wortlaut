@@ -335,6 +335,7 @@ Verwaltung und wer den Trainerschlüssel im Browser hat.
 | Aufsicht: alles antwortet 401 | `WORTLAUT_ADMIN_TOKEN` ist leer; setzen, neu starten |
 | Aufsicht: Token eingetragen, Oberfläche zeigt Verwaltung | der Token stimmt nicht; „Speichern und prüfen" unter „Zugangsdaten" zeigt, was der Server sieht |
 | „lernen" wartet endlos auf den Trainer | Trainer und App sehen verschiedene `snapshots`-Verzeichnisse - die Bind-Mounts waren beim Start nicht wirksam. `stat -c '%d:%i'` im Container gegen den Wirt vergleichen; `docker compose --profile training up -d --force-recreate training` |
+| Training: `The NVIDIA driver on your system is too old` | das torch im Trainerabbild verlangt ein neueres CUDA als der Treiber kann; `docker compose --profile training run --rm --no-deps training python -c "import torch; print(torch.__version__)"` muss `2.5.1+cu121` zeigen, sonst neu bauen. Für ein torch mit CUDA 13: [Treiber-Upgrade](treiber-upgrade.md) |
 | Download einer großen Sicherung bricht ab | mit `curl -OJ` holen |
 | nach dem Zurückspielen fehlen Daten | der Dienst lief dabei; anhalten, erneut einspielen |
 | `make frontend` öffnet ein leeres Fenster | `node_modules` fehlt, und `vite` im `$PATH` ist ein fremdes Programm (ViTE, ein Trace-Viewer): `npm install` |

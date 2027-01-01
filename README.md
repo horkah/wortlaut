@@ -125,6 +125,7 @@ make release JOB=job_01J8…                        # freigeben - „schreiben" 
 | [Konfiguration](docs/konfiguration.md) | jede Umgebungsvariable |
 | [Entwicklung](docs/entwicklung.md) | lokal starten, Trainer, Tests, Konventionen |
 | [Betrieb](docs/betrieb.md) | Compose, Reverse Proxy, Sichern, Fehlersuche |
+| [Treiber-Upgrade](docs/treiber-upgrade.md) | Tech-Note: NVIDIA-Treiber auf 580 oder neuer |
 | [Datenschutz](docs/datenschutz.md) | was gespeichert wird und wie es verschwindet |
 | [Manueller Test](docs/manueller-test.md) | der ganze Weg zum Durchklicken |
 | [Andere Sprachen](docs/sprachen.md) | wortlaut in einer anderen Sprache (englisch) |
