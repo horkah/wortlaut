@@ -1,13 +1,17 @@
 """Mehrere Trainings nacheinander beauftragen: die beste Strategie und die nächstbesten.
 
     make batch SPEAKER=spr_… [FOLGE=5] [BESTE_MAL=2] [FOLGE_MAL=1] [GESAMT=1] [ZEIGEN=1]
+                           [GRUNDMODELLE="medium large-v3"] [GLEICH_OFT=1]
     uv run python scripts/batch.py <sprecher_id> [--folge 5] [--beste-mal 2] [--folge-mal 1]
                                     [--gesamtwissen] [--zeigen]
+                                    [--grundmodelle medium large-v3] [--gleich-oft]
     docker compose exec wortlaut python scripts/batch.py …          # im Betrieb
 
 Welche Strategien das sind, sagt die Auswertung der Trainingsgeschichte dieses
 Sprechers (`services/strategien.py`) - dieselbe wie in der Oberfläche. Mit
 `--gesamtwissen` zählen die Läufe aller Sprecher statt nur seiner eigenen.
+`--grundmodelle` lässt die übrigen aus dem Batch, mit `--gleich-oft` verteilen
+sich die Folgestrategien gleichmäßig auf die Grundmodelle.
 `--zeigen` beauftragt nichts. Gerechnet wird im Läufer, einer nach dem anderen.
 """
 
@@ -27,6 +31,7 @@ from wortlaut import corpus, db, laeufe
 from apps.hoeren.backend.db.models import Sprecher
 from apps.lernen.backend.config import einstellungen
 from apps.lernen.backend.services import auftraege, strategien
+from scripts.trainieren import grundmodell_aus
 
 
 def _prozent(wert: float) -> str:
@@ -59,6 +64,12 @@ def main() -> int:
     argumente.add_argument(
         "--gesamtwissen", action="store_true", help="nach allen Läufen statt nur nach seinen"
     )
+    argumente.add_argument(
+        "--grundmodelle", nargs="+", default=[], help="nur diese, etwa medium large-v3; leer: alle"
+    )
+    argumente.add_argument(
+        "--gleich-oft", action="store_true", help="jedes Grundmodell gleich oft in der Folge"
+    )
     argumente.add_argument("--zeigen", action="store_true", help="nur zeigen, nichts beauftragen")
     wahl = argumente.parse_args()
     if not 0 <= wahl.folge <= strategien.FOLGE_HOECHSTENS:
@@ -75,9 +86,17 @@ def main() -> int:
         sprecher = korpus.get(Sprecher, wahl.sprecher_id)
         if sprecher is None:
             raise SystemExit(f"Kein Sprecher {wahl.sprecher_id} in {pfad}.")
-        befund = strategien.befund(
-            datenverzeichnis, korpus, wahl.sprecher_id, gesamtwissen=wahl.gesamtwissen
-        )
+        try:
+            befund = strategien.befund(
+                datenverzeichnis,
+                korpus,
+                wahl.sprecher_id,
+                gesamtwissen=wahl.gesamtwissen,
+                grundmodelle=[grundmodell_aus(name) for name in wahl.grundmodelle],
+                gleich_oft=wahl.gleich_oft,
+            )
+        except auftraege.Abgelehnt as ursache:
+            raise SystemExit(f"Abgelehnt: {ursache}") from ursache
         woran = (
             "" if befund.aufnahmen is None else f", verglichen auf {befund.aufnahmen} Aufnahmen"
         )
@@ -88,7 +107,7 @@ def main() -> int:
         beste, *uebrige = [rang.strategie for rang in befund.raenge if not rang.gesperrt]
         try:
             reihe = strategien.reihenfolge(
-                beste, uebrige[: wahl.folge], wahl.beste_mal, wahl.folge_mal
+                beste, uebrige[: min(wahl.folge, befund.folge_hoechstens)], wahl.beste_mal, wahl.folge_mal
             )
         except ValueError as ursache:
             raise SystemExit(str(ursache)) from ursache
