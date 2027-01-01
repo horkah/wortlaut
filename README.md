@@ -106,6 +106,7 @@ Gradientensparen; siehe [Betrieb](docs/betrieb.md#der-trainer)):
 
 ```bash
 make train SPEAKER=spr_7f2a RECIPE=whisper_lora   # beauftragen, zusehen, WER gegen das Grundmodell
+make batch SPEAKER=spr_7f2a                       # die beste Strategie und die nächstbesten nacheinander
 make release JOB=job_01J8…                        # freigeben - „schreiben" diktiert damit
 ```
 

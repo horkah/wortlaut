@@ -20,7 +20,8 @@ steht, bleibt: die Umgebung, die übernommenen Messungen des Endmodells, der
 Zeitpunkt des Löschens und der Fingerabdruck jeder Audiodatei, wie sie beim
 ersten Eintragen war.
 
-Kein Weg der Oberfläche führt hierher.
+Gelesen wird es von `services/strategien.py`, das daraus die Rangfolge der
+Strategien rechnet.
 """
 
 from __future__ import annotations

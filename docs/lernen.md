@@ -331,10 +331,22 @@ Korpus ein, und das soll jemand entscheiden.
 (`ACHSE` in `Training.svelte`), die der einzelnen Wahl an der Option und an
 ihrem Balken im Equalizer - beide aus `erklaerung` in `api/laeufe.py`.
 
+**Der Equalizer** zeigt je Option zweierlei: der Balken, wie oft sie gewählt
+ist, und die Zahl unter ihrem Kürzel, was sie bei dieser Stimme gegenüber der
+Vorgabe ihrer Achse ausmacht. −9 % heißt: neun Prozent weniger Fehler. Farbig
+ist die Zahl erst, wenn ihr 95-%-Bereich die Null ausschließt; sie fehlt,
+solange kein Lauf mit der Option einem ohne sie gegenübersteht. Ausgefüllte
+Kürzel gehören zur besten Strategie. Darunter steht die **Rangfolge** der
+Strategien; ein Klick auf eine stellt ihre Optionen in der Bestellung ein.
+Woher beides kommt: [Welche Strategie die beste ist](#welche-strategie-die-beste-ist).
+
+**Batch** beauftragt mehrere Trainings nacheinander. Der Reiter erscheint nur,
+wenn der Trainerschlüssel gilt - siehe [Der Batch](#der-batch).
+
 **Beauftragen verlangt den Trainerschlüssel.** Eingetragen wird er unter
 „Zugangsdaten", wie der Bearbeitungsschlüssel, einmal für alle Apps
 (`packages/ui/schluessel.svelte.ts`). Er geht als `X-Trainer-Key` nur mit dem
-Auftrag, dem Neustart und dem Löschen hinaus - und mit der Auskunft
+Auftrag, dem Batch, dem Neustart und dem Löschen hinaus - und mit der Auskunft
 `GET /api/zugang`, die sagt, ob er gilt. Danach richtet sich die Ansicht: Gilt
 er nicht, ist „Training beauftragen" gesperrt, und ein Satz verweist auf die
 Zugangsdaten. Ist `WORTLAUT_TRAINER_KEY` leer, sagt die Ansicht das und zeigt
@@ -359,6 +371,90 @@ bekommt eine eigene Kennung, behält Titel und Folge und ersetzt den alten
 ein Stand ohne seinen Lauf könnte nicht mehr sagen, worauf er trainiert wurde.
 Die Rückfrage nennt beides und ob der Stand freigegeben ist; die Freigabe geht
 dann mit. Ein rechnender Lauf lässt sich nicht löschen, ein hängender schon.
+
+### Der Batch
+
+Die beste Strategie dieses Sprechers am Anfang und am Ende, dazwischen die
+nächstbesten. Mit den Vorgaben sind das sieben Trainings:
+
+| Feld | Vorgabe | Bedeutung |
+|---|---|---|
+| Beste Strategie | 2 mal | wie oft die beste drankommt |
+| Folgestrategien | 5 | wie viele der nächstbesten, ab 0 |
+| Jede davon | 1 mal | wie oft jede Folgestrategie drankommt |
+
+Jede Wiederholung der Folgestrategien ist eine Runde, und jede Runde beginnt
+mit der besten. Was von deren Wiederholungen übrig ist, steht am Ende. Die
+beste kommt deshalb nie seltener dran als die Folgestrategien; wer deren Zahl
+erhöht, erhöht ihre mit. `B` ist die beste, `1` und `2` sind die
+Folgestrategien:
+
+| Beste | Folge | Reihe |
+|---|---|---|
+| 2 mal | 1 mal | `B 1 2 B` |
+| 2 mal | 2 mal | `B 1 2 B 1 2` |
+| 4 mal | 2 mal | `B 1 2 B 1 2 B B` |
+
+**Warum die beste zweimal?** Zwei Läufe mit denselben Optionen auf denselben
+Aufnahmen zeigen, wie weit der Zufall allein trägt. Und ein einzelner guter Lauf
+kann Glück gewesen sein; der zweite klärt es.
+
+Die ganze Reihe steht da, bevor sie bestellt wird, samt der Dauer, geschätzt
+aus den bisherigen Läufen. Bestellt wird genau sie: Die Ansicht schickt die
+Strategien mit, statt den Server noch einmal wählen zu lassen. Der prüft alle,
+bevor der erste Lauf entsteht - geht einer nicht, entsteht keiner. Alle sehen
+denselben Stand des Korpus. Danach sind es gewöhnliche Läufe in der
+Warteschlange: Jeder lässt sich einzeln zurücknehmen, anhalten und neu starten.
+Ein neu gestarteter stellt sich hinten an. Zu welchem Batch ein Lauf gehört,
+steht in `auftrag.json` (`batch`) und auf seiner Karte.
+
+### Welche Strategie die beste ist
+
+Eine **Strategie** ist alles, was sich bestellen lässt: Grundmodell, Methode
+und jede Achse. Was dem einen hilft, kann dem anderen schaden
+([Wirkungsbericht](wirkungsbericht.md#42-lora-ziele-qv-bleibt-die-sichere-wahl)),
+deshalb zählen nur die Läufe dieses Sprechers, auch gelöschte: Sie stehen im
+[Register](#das-register-der-läufe). Gerechnet wird in `services/strategien.py`,
+bei jedem Aufruf neu.
+
+1. **Vergleichen.** Jeder Lauf wird an einem Bezugslauf gemessen, und zwar an
+   den Aufnahmen, die beide gemessen haben: das Verhältnis der mittleren WER.
+   Bezug ist der Lauf, der mit allen anderen zusammen die meisten Aufnahmen
+   teilt. Läufe mit weniger als einem Zehntel seiner Aufnahmen bleiben außen
+   vor; die Ansicht nennt ihre Zahl.
+2. **Zerlegen.** Der Wert eines Laufs ist die Summe der Wirkungen seiner
+   Optionen, dazu ein eigener Anteil seiner Strategie, die Datenmenge und
+   Zufall. So sagt jeder Lauf etwas über jede seiner Optionen, und ein alter
+   Lauf auf weniger Aufnahmen schadet nicht dem Ruf seiner Optionen.
+3. **Vorsichtig schätzen.** Ohne Läufe gilt ein Vorwissen aus dem
+   [Wirkungsbericht](wirkungsbericht.md): ein größeres Grundmodell hilft, LoRA
+   nur im Decoder schadet, alles Übrige ändert vermutlich wenig. Jeder Lauf
+   verschiebt diese Erwartung, zwei mehr als einer. Ein einzelner Glückstreffer
+   landet deshalb nicht ungeprüft vorn.
+4. **Abstürze zählen.** Die Aufnahmen einer abgestürzten Faltung gehen nicht
+   ein, das [Endmodell](#das-endmodell) lässt sie auch aus. Stattdessen gibt es je
+   Absturz fünf Prozent Aufschlag - eine Setzung, keine Messung. Ein Lauf, der
+   scheiterte, weil alle Faltungen abstürzten, zählt ebenso; wer an der Maschine
+   scheiterte, zählt nicht.
+
+Die Folgestrategien kommen in dieser Reihenfolge:
+
+1. was gerechnet ist und nicht deutlich schlechter als die beste;
+2. was noch nie gerechnet wurde und sich von der besten in genau einer Option
+   unterscheidet, reihum je Achse eine, damit ein Batch nicht viermal dieselbe
+   Frage stellt. Achsen, an denen dieser Korpus nichts ändert, fallen weg - das
+   Korrekturgewicht ohne Korrekturen, das Selbsttraining ohne unbestätigte
+   Diktate;
+3. was deutlich schlechter ist. Deutlich heißt: Auch am günstigen Ende des
+   95-%-Bereichs bleiben mehr als fünf Prozent Abstand.
+
+Was sich nicht mehr bestellen lässt, etwa weil es nicht auf die Karte passt,
+steht mit Begründung am Ende. Ohne einen einzigen Lauf ist die beste Strategie
+die Vorgabe.
+
+**Was die Rechnung nicht sieht:** ob zwei Optionen sich gegenseitig verstärken
+oder aufheben, außer wo genau diese Kombination gerechnet wurde, und was ein Lauf
+an Zeit kostet. Läufe mit Rauschkopie (`A`) zählen für ihre übrigen Optionen mit.
 
 <a id="hilfe-lauf"></a>
 
@@ -638,8 +734,9 @@ des Löschens und der erste Fingerabdruck jeder Audiodatei bleiben.
 
 Auf Aufnahmen und Vorlagen zeigt das Register mit deren Kennung; mit
 `ATTACH` an `korpus/<sprecher_id>/hoeren.sqlite` kommt der Rest dazu. Der
-Sprecher steht nur als Kennung darin. Kein Weg der Oberfläche führt hierher;
-gelesen wird mit `sqlite3`.
+Sprecher steht nur als Kennung darin. Die Oberfläche liest daraus
+[welche Strategie die beste ist](#welche-strategie-die-beste-ist); alles Übrige
+fragt man mit `sqlite3`.
 
 ---
 
@@ -647,6 +744,7 @@ gelesen wird mit `sqlite3`.
 
 ```
 make train SPEAKER=spr_7f2a RECIPE=whisper_lora [MODELL=large-v3] [ACHSEN="dauer=geduldig"]
+make batch SPEAKER=spr_7f2a [FOLGE=5] [BESTE_MAL=2] [FOLGE_MAL=1] [ZEIGEN=1]
 make release JOB=job_01J8…
 ```
 
@@ -654,8 +752,9 @@ make release JOB=job_01J8…
 (`services/auftraege.bestelle`) und liest Zustand und Protokoll mit, bis der
 Lauf endet; gerechnet wird im Läufer. Das Rezept (`training/rezepte/`) nennt
 die Methode, `MODELL` das Grundmodell, die übrigen Achsen stehen auf ihrer
-Vorgabe. `scripts/freigeben.py` gibt den Stand eines Laufs frei wie der Knopf
-unter **Modelle** (`services/freigabe.py`). Im Betrieb beide im Container,
+Vorgabe. `scripts/batch.py` druckt die Rangfolge und beauftragt den
+[Batch](#der-batch); mit `ZEIGEN=1` nur das erste. `scripts/freigeben.py` gibt den Stand eines Laufs frei wie der Knopf
+unter **Modelle** (`services/freigabe.py`). Im Betrieb alle im Container,
 siehe [Betrieb](betrieb.md#der-trainer).
 
 ---
@@ -670,6 +769,8 @@ GET    /lernen/api/laeufe/{id}              Steckbrief, Kurven, Vergleich, Proto
 POST   /lernen/api/laeufe/{id}/abbruch      anhalten
 POST   /lernen/api/laeufe/{id}/neustart     neu starten, ersetzt ihn     + X-Trainer-Key
 DELETE /lernen/api/laeufe/{id}              löschen, samt Stand          + X-Trainer-Key
+GET    /lernen/api/strategien               Rangfolge und Wirkung jeder Option
+POST   /lernen/api/batch                    mehrere Läufe nacheinander     + X-Trainer-Key
 GET    /lernen/api/modelle                  die Tafel
                                             ?intervall=aus|aufnahme&vergleich_mit=<ref>
 POST   /lernen/api/modelle/freigabe         { ref } - leer nimmt die Freigabe zurück

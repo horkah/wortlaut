@@ -133,13 +133,15 @@ gerechnet im Trainings-Container:
 
 ```bash
 docker compose exec wortlaut python scripts/trainieren.py spr_7f2a whisper_lora --grundmodell large-v3
+docker compose exec wortlaut python scripts/batch.py spr_7f2a --zeigen
 docker compose exec wortlaut python scripts/freigeben.py job_01J8…
 ```
 
 Auf einer Maschine mit `uv` dasselbe als `make train SPEAKER=spr_7f2a
 RECIPE=whisper_lora` (Vorgabe `MODELL=large-v3`, weitere Achsen mit
-`ACHSEN="dauer=geduldig auswahl=kern"`) und `make release JOB=…`. Das
-Skript liest das Protokoll mit, bis der Lauf endet, und nennt am Ende WER und
+`ACHSEN="dauer=geduldig auswahl=kern"`), `make batch SPEAKER=spr_7f2a`
+([mehrere nacheinander](lernen.md#der-batch)) und `make release JOB=…`.
+`trainieren.py` liest das Protokoll mit, bis der Lauf endet, und nennt am Ende WER und
 CER neben denen des unveränderten Grundmodells; Strg-C beendet nur das
 Zusehen. Freigegeben diktiert „schreiben" ab dem nächsten Diktat damit.
 
