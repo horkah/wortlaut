@@ -1,6 +1,6 @@
 # Entwicklung
 
-Python 3.12 mit [uv](https://docs.astral.sh/uv/), Node 20 oder neuer und
+Python 3.12 mit [uv](https://docs.astral.sh/uv/), Node 22 oder neuer und
 **ffmpeg im Pfad** - ohne ffmpeg scheitert jeder Aufnahme-Upload.
 
 ```bash
@@ -28,7 +28,7 @@ Für `schreiben`:
 
 ```bash
 uv sync --extra asr               # faster-whisper
-uv sync --extra asr --extra gpu   # dazu die CUDA-Bibliotheken für CTranslate2
+uv sync --extra asr --extra gpu   # dazu cuBLAS, damit CTranslate2 eine Karte nutzt
 ```
 
 Ohne Karte erkennt faster-whisper auf dem Prozessor. Das erste Diktat lädt
@@ -94,11 +94,36 @@ make trainer                                       # auf dieser Maschine
 make rerun JOB=job_01J8…                           # einen Auftrag ohne Läufer, hier und sofort
 ```
 
-`make trainer` setzt `torch`, `transformers`, `peft` und `accelerate` voraus.
-Sie stehen nicht in den Abhängigkeiten des Projekts, sondern im Abbild
-`apps/lernen/training/Dockerfile` - Gigabyte an CUDA gehören nicht in jedes
-`uv sync`. Ohne Karte lässt sich alles außer dem Rechnen benutzen; Aufträge
+`make trainer` holt beim ersten Mal `torch`, `transformers`, `peft` und
+`accelerate` nach. Sie stehen in `pyproject.toml` in der Gruppe `training`, die
+ein gewöhnliches `uv sync` auslässt - Gigabyte an CUDA gehören nicht auf jede
+Maschine. Ohne Karte lässt sich alles außer dem Rechnen benutzen; Aufträge
 sammeln sich und gehen nicht verloren.
+
+---
+
+## Abhängigkeiten
+
+Was gebraucht wird, steht in `pyproject.toml`, in welcher Fassung genau, in
+`uv.lock`. Alle Abbilder installieren mit `uv sync --locked`, also genau diese
+Fassungen: Entwicklung, Webdienst und Trainer rechnen mit demselben. Passt
+`uv.lock` nicht zu `pyproject.toml`, bricht der Bau ab.
+
+```bash
+uv lock --upgrade            # alles auf den neuesten erlaubten Stand
+uv sync && make test
+docker compose --profile training build
+```
+
+Im Frontend dasselbe mit `package.json` und `package-lock.json` je App; die drei
+Apps halten gleiche Fassungen.
+
+Drei Grenzen sind Absicht, und die Gründe stehen in `pyproject.toml`: `torch`
+bleibt auf der letzten Fassung mit CUDA 12, solange CTranslate2 CUDA 12 verlangt;
+`av` bleibt unter 19, solange faster-whisper damit nicht umgehen kann; und
+`transformers` wechselt die Hauptfassung nur von Hand. Nach jeder neuen Fassung
+von `transformers`, `peft` oder `torch` gehört ein kurzer Trainingslauf dazu - die
+Tests laufen ohne torch und merken davon nichts.
 
 ---
 

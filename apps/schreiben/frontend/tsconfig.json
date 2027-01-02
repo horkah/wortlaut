@@ -9,7 +9,6 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "skipLibCheck": true,
-    "baseUrl": ".",
     "paths": { "$ui/*": ["../../../packages/ui/*"] }
   },
   "include": ["src/**/*.ts", "src/**/*.d.ts", "src/**/*.svelte", "../../../packages/ui/**/*"]

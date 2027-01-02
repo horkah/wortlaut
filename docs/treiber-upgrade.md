@@ -8,11 +8,12 @@ ausgeführt ist das Upgrade nicht.
 ## Wann es nötig ist
 
 Erst für ein torch mit CUDA 13. Der Trainer braucht es nicht: Er rechnet mit
-`torch 2.5.1+cu121`, und dafür genügt der Treiber 550.
+`torch 2.10.0+cu128`, und für CUDA 12.x genügt jeder Treiber ab 525, auch wenn
+er selbst eine kleinere 12er-Version nennt.
 
 | | CUDA | Treiber |
 |---|---|---|
-| Trainerabbild, `torch 2.5.1+cu121` | 12.1 | 550 genügt |
+| Trainerabbild, `torch 2.10.0+cu128` | 12.8 | 550 genügt |
 | Treiber 550.163.01 | bis 12.4 | - |
 | torch mit CUDA 13.x, etwa 2.16.0 | 13.x | 580 oder neuer |
 
@@ -89,16 +90,25 @@ docker compose --profile training run --rm --no-deps training \
 docker compose --profile training up -d training
 ```
 
-`nvidia-smi` zeigt 595 und CUDA 13.2, die zweite Zeile `2.5.1+cu121 True`: Das
+`nvidia-smi` zeigt 595 und CUDA 13.2, die zweite Zeile `2.10.0+cu128 True`: Das
 Trainerabbild läuft unter dem neuen Treiber unverändert weiter.
 
 ## Danach: ein neueres torch
 
-Eine eigene Entscheidung, denn Läufe mit verschiedenen torch-Versionen sind nur
-bedingt vergleichbar. In `apps/lernen/training/Dockerfile` steht die Version in
-beiden `pip install`; sie ändert sich an beiden Stellen zugleich, zusammen mit
-dem Index (`--index-url`). Welche Versionen ein Lauf benutzt, steht im Register
-unter `umgebung`.
+Der Treiber allein genügt dafür nicht: CTranslate2 braucht CUDA 12 und fände
+neben einem torch mit CUDA 13 kein cuBLAS mehr. Deshalb ist torch in
+`pyproject.toml` (Gruppe `training`) gedeckelt; die genaue Version steht in
+`uv.lock`. Erst wenn CTranslate2 mit CUDA 13 rechnet, die Obergrenze anheben,
+dann:
+
+```bash
+uv lock --upgrade-package torch
+docker compose --profile training build training
+```
+
+Es bleibt eine eigene Entscheidung, denn Läufe mit verschiedenen torch-Versionen
+sind nur bedingt vergleichbar. Welche Versionen ein Lauf benutzt, steht im
+Register unter `umgebung`.
 
 ## Quellen
 

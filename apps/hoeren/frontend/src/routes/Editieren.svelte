@@ -573,7 +573,7 @@
     />
 
     {#if teilen}
-      <p class="vorlage" class:bearbeitet aria-label="Text, an jeder Wortgrenze teilbar">
+      <p class="vorlage" class:bearbeitet role="group" aria-label="Text, an jeder Wortgrenze teilbar">
         {#each basis as wort, nummer (nummer)}
           {#if nummer > 0}<button
               class="luecke"

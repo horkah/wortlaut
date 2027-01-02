@@ -259,7 +259,7 @@ def baue(
     # Der Startprompt der ersten Faltung kennt nur ihre Lerntexte.
     (ziel / STARTPROMPT).unlink(missing_ok=True)
     if laeufe.achse(auftrag, "kontext") == laeufe.KONTEXT_VOKABULAR:
-        from transformers import WhisperTokenizerFast
+        from transformers import WhisperTokenizer
 
         korpuswurzel = datenverzeichnis / corpus.sprecher_relpfad(str(auftrag["sprecher_id"]))
         alle, _ = laeufe.zeilen_fuer_faltung(
@@ -268,7 +268,7 @@ def baue(
         woerter = kontext.schreibe(
             ziel,
             alle,
-            WhisperTokenizerFast.from_pretrained(ziel),
+            WhisperTokenizer.from_pretrained(ziel),
             _rezept_fuer(str(auftrag["methode"]), str(auftrag["basismodell"])),
         )
         bericht.sage(f"Startprompt: {len(woerter)} Wörter aus allen Lerntexten")

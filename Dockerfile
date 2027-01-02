@@ -10,10 +10,10 @@
 # „lernen" liefert hier nur seine Oberfläche aus und legt Aufträge an;
 # trainiert wird im Abbild unter apps/lernen/training/, das eine Karte verlangt.
 #
-# Was hier **wohl** drin ist: cuBLAS und cuDNN. Diktieren und Auswertung
-# nehmen die Karte, wenn eine da ist (`wortlaut/rechenwerk.py`) - vier Sekunden
-# gegen eine Viertelsekunde je Aufnahme. Gut zwei Gigabyte im Abbild, geladen
-# erst beim ersten Erkennen.
+# Was hier **wohl** drin ist: cuBLAS. Diktieren und Auswertung nehmen die Karte,
+# wenn eine da ist (`wortlaut/rechenwerk.py`) - vier Sekunden gegen eine
+# Viertelsekunde je Aufnahme. Der größte Brocken im Abbild, geladen erst beim
+# ersten Erkennen.
 
 # ── Stufe 1: die drei Frontends, jede App für sich ──────────────────────────
 #
@@ -25,7 +25,7 @@
 # `npm ci` statt `npm install`: baut genau das, was in package-lock.json steht.
 # Der Mount ist der Paketspeicher von npm, außerhalb des Abbilds; je App ein
 # eigener (`id=`), weil die Stufen gleichzeitig laufen.
-FROM node:22-slim AS frontendgrund
+FROM node:24-slim AS frontendgrund
 WORKDIR /bau
 
 FROM frontendgrund AS frontend-hoeren
@@ -57,6 +57,7 @@ RUN cd apps/schreiben/frontend && npm run build
 
 # ── Stufe 2: Python und Auslieferung ────────────────────────────────────────
 FROM python:3.12-slim
+
 # Zwei Systemabhängigkeiten, und beide aus demselben Grund: Was der Mensch
 # hereingibt, ist kein Text.
 #
@@ -97,60 +98,50 @@ RUN printf '#!/bin/sh\n# Siehe Dockerfile: ein Faden je Aufruf, dafür mehrere A
 
 WORKDIR /srv/wortlaut
 
-# Erst die Abhängigkeiten, dann der Code - der Unterschied zwischen zwei
-# Sekunden und vier Minuten: `pip install` holt gut anderthalb Gigabyte
-# CUDA-Räder, und jede Zeile davor, die sich ändert, lässt ihn von vorn
-# beginnen - ein geändertes Wort in Frontend oder `wortlaut/` ebenso.
+# Erst die Abhängigkeiten, dann der Code: Diese Schicht hängt allein an den
+# beiden Dateien, in denen die Abhängigkeiten stehen. Ein geändertes Wort in
+# Frontend oder `wortlaut/` holt sie nicht neu.
 #
-# Die Abhängigkeiten deshalb über einen **Platzhalter**: hatchling will das
-# Paketverzeichnis sehen, um ein Rad zu bauen (siehe
-# `[tool.hatch.build.targets.wheel]` in pyproject.toml), der Inhalt ist ihm
-# dabei gleich. Diese Schicht hängt damit allein an pyproject.toml - an der
-# Datei, in der die Abhängigkeiten tatsächlich stehen.
-COPY pyproject.toml README.md LICENSE ./
-RUN mkdir -p packages/wortlaut/src/wortlaut \
-    && touch packages/wortlaut/src/wortlaut/__init__.py
-
-# `.[asr,gpu,vorlesen,ocr]` ist das Projekt samt faster-whisper, den
-# CUDA-Bibliotheken, Piper und der Zeichenerkennung (siehe pyproject.toml).
-# Die ersten beiden sind in diesem Abbild Pflicht: „schreiben" läuft hier mit,
-# und die Auswertung von „hören" ebenso.
+# `uv sync --locked` nimmt genau die Fassungen aus `uv.lock` - dieselben wie in
+# der Entwicklung und im Trainer - und bricht ab, wenn die Datei nicht zu
+# pyproject.toml passt. Ohne `--locked` bekäme jeder Bau, was gerade neu ist.
 #
-# Piper ist es nicht - ohne liest der Browser vor -, wiegt aber
+# Die Extras (siehe pyproject.toml): `asr` und `gpu` sind in diesem Abbild
+# Pflicht, „schreiben" läuft hier mit, und die Auswertung von „hören" ebenso.
+# Piper (`vorlesen`) ist es nicht - ohne liest der Browser vor -, wiegt aber
 # wenige Megabyte und teilt sich onnxruntime mit faster-whisper. Die Stimmen
 # liegen ohnehin außerhalb des Abbilds (`scripts/vorlesen.py`).
 #
-# Der Mount ist der Radspeicher von pip. Er liegt außerhalb des Abbilds - er
-# macht es also kein Byte größer, anders als ein `--no-cache-dir`, das es nur
-# scheinbar täte: Die Schicht entsteht ohnehin erst nach dem Aufräumen. Was er
-# ändert, ist der Weg bei einer **neuen** Abhängigkeit: Die anderthalb
-# Gigabyte kommen dann von der Platte statt aus dem Netz.
-#
-# Und er braucht dafür **keine** `# syntax=`-Zeile am Dateianfang, auch wenn
-# jede Anleitung das behauptet: Der eingebaute Dockerfile-Übersetzer von
-# BuildKit kennt `--mount=type=cache` längst (geprüft mit Docker 29.8 / buildx
-# 0.37). Die Zeile nachzutragen hieße, bei jedem Bau ein Frontend-Abbild aus
-# dem Netz zu holen - ein Grund, sie gerade nicht zu setzen.
-RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install ".[asr,gpu,vorlesen,ocr]"
+# Zwei Mounts, beide nicht Teil des Abbilds: uv selbst, das im Betrieb niemand
+# braucht, und sein Radspeicher - bei einer neuen Abhängigkeit kommt alles Übrige
+# von der Platte statt aus dem Netz. Er liegt auf einem anderen Dateisystem,
+# deshalb `copy`. Eine `# syntax=`-Zeile brauchen sie nicht, der eingebaute
+# Übersetzer von BuildKit kennt sie.
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_LINK_MODE=copy \
+    UV_COMPILE_BYTECODE=1 \
+    PATH=/opt/venv/bin:$PATH
+COPY pyproject.toml uv.lock ./
+RUN --mount=from=astral/uv:0.11,source=/uv,target=/usr/local/bin/uv \
+    --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-default-groups --no-install-project \
+       --extra asr --extra gpu --extra vorlesen --extra ocr
 
-# Dann die Bibliothek selbst über den Platzhalter. `--no-deps`, weil oben
-# schon alles steht; `--force-reinstall`, weil die Fassung dieselbe ist (0.1.0)
-# und pip sonst „ist schon da" sagt und den Platzhalter stehen ließe.
-#
-# Nur `packages/wortlaut` und nicht `packages/`: Daneben liegt `packages/ui`,
-# und das ist Frontend. Es hat in der Python-Installation nichts zu suchen -
-# und eine geänderte Svelte-Datei darin hat erst recht keinen Grund, hier eine
-# Schicht zu verwerfen.
+# Dann die geteilte Bibliothek. Nur `packages/wortlaut` und nicht `packages/`:
+# Daneben liegt `packages/ui`, und das ist Frontend - eine geänderte
+# Svelte-Datei hat keinen Grund, hier eine Schicht zu verwerfen.
+COPY README.md LICENSE ./
 COPY packages/wortlaut ./packages/wortlaut
-RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --no-deps --force-reinstall .
+RUN --mount=from=astral/uv:0.11,source=/uv,target=/usr/local/bin/uv \
+    --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-default-groups --no-editable \
+       --extra asr --extra gpu --extra vorlesen --extra ocr
 
-# Wo CTranslate2 cuBLAS und cuDNN findet. Sie kommen als Python-Räder und
-# landen deshalb nicht in /usr/lib, wo der Lader von sich aus sucht - ohne
-# diese Zeile meldet die Karte sich als nicht vorhanden, und alles rechnet
+# Wo CTranslate2 cuBLAS findet. Es kommt als Python-Rad und landet deshalb nicht
+# in /usr/lib, wo der Lader von sich aus sucht - ohne diese Zeile rechnet alles
 # stillschweigend auf dem Prozessor weiter.
-ENV LD_LIBRARY_PATH=/usr/local/lib/python3.12/site-packages/nvidia/cublas/lib:/usr/local/lib/python3.12/site-packages/nvidia/cudnn/lib
+ENV LD_LIBRARY_PATH=/opt/venv/lib/python3.12/site-packages/nvidia/cublas/lib
 
 COPY apps/gesamt.py ./apps/gesamt.py
 COPY apps/hoeren ./apps/hoeren

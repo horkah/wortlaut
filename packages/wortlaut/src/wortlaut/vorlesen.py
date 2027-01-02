@@ -155,7 +155,7 @@ class PiperMotor:
             raise VorlesenFehler(f"Diese Stimme liegt nicht vor: {kennung}")
 
         try:
-            from piper import PiperVoice
+            from piper_tts import PiperVoice
         except ImportError as ursache:  # pragma: no cover - hängt am Abbild
             raise VorlesenFehler(
                 "Piper ist in diesem Abbild nicht installiert."

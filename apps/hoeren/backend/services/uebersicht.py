@@ -271,7 +271,7 @@ def quellen_mit_einheiten(sitzung: Session, *bedingungen) -> list[tuple[Textquel
             .outerjoin(anzahl, anzahl.c.source_id == Textquelle.id)
             .where(*bedingungen)
             .order_by(Textquelle.erstellt)
-        ).tuples()
+        )
     )
 
 
@@ -524,7 +524,7 @@ def aufnahmen_seite(
     )
     if wahl.get("quelle"):
         zaehlung = zaehlung.where(Textquelle.id == wahl["quelle"])
-    je_art = dict(sitzung.execute(zaehlung).tuples().all())
+    je_art = dict(sitzung.execute(zaehlung).all())
     quellen = sitzung.execute(
         select(Textquelle)
         .where(Textquelle.id.in_(select(Vorlage.source_id).join(Aufnahme)))
